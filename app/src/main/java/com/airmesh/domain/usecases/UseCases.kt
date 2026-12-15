@@ -1,9 +1,11 @@
 package com.airmesh.domain.usecases
 
 import com.airmesh.core.designsystem.ThemePreference
+import com.airmesh.core.model.Device
 import com.airmesh.core.model.TransferSession
 import com.airmesh.core.model.TransferState
 import com.airmesh.core.model.TrustedDevice
+import com.airmesh.domain.repositories.DiscoveryRepository
 import com.airmesh.domain.repositories.SettingsRepository
 import com.airmesh.domain.repositories.TransferHistoryRepository
 import com.airmesh.domain.repositories.TrustedDeviceRepository
@@ -42,6 +44,18 @@ class CancelTransferUseCase @Inject constructor(
      * this state change once the transfer pipeline lands. */
     suspend operator fun invoke(transferId: String) =
         repository.updateState(transferId, TransferState.CANCELLED)
+}
+
+class ConnectToPeerUseCase @Inject constructor(
+    private val repository: DiscoveryRepository,
+) {
+    operator fun invoke(device: Device) = repository.connect(device)
+}
+
+class DisconnectPeerUseCase @Inject constructor(
+    private val repository: DiscoveryRepository,
+) {
+    operator fun invoke() = repository.disconnect()
 }
 
 class ObserveTrustedDevicesUseCase @Inject constructor(

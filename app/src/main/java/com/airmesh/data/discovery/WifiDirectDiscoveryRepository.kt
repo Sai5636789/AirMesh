@@ -1,228 +1,278 @@
 package com.airmesh.data.discovery
 
-import android.annotation.SuppressLint
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.content.pm.PackageManager
-import android.net.wifi.WifiManager
-import android.net.wifi.p2p.WifiP2pDevice
-import android.net.wifi.p2p.WifiP2pManager
-import android.os.Build
-import android.os.Looper
+import com.airmesh.core.common.DispatcherProvider
 import com.airmesh.core.model.ConnectionState
 import com.airmesh.core.model.Device
+import com.airmesh.core.network.ConnectionStateMachine
+import com.airmesh.core.network.PeerHelloInfo
+import com.airmesh.core.network.SessionGeneration
+import com.airmesh.data.network.PeerSessionManager
 import com.airmesh.domain.repositories.DiscoveryRepository
 import com.airmesh.domain.repositories.DiscoveryUiState
-import dagger.hilt.android.qualifiers.ApplicationContext
+import com.airmesh.domain.repositories.SettingsRepository
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import javax.inject.Inject
-import javax.inject.Singleton
+import kotlinx.coroutines.launch
 
 /**
- * Real Wi-Fi Direct peer discovery via WifiP2pManager. Only devices the
- * platform actually reports are exposed; nothing is fabricated. Connection
- * establishment and transport build on this in the networking milestone.
- *
- * Uses the application context only — no Activity reference is retained.
- * The broadcast receiver is registered while discovery is active and
- * unregistered on stop.
+ * Coordinates Wi-Fi Direct discovery/connection ([WifiDirectManager]) with
+ * the framed-protocol session ([PeerSessionManager]) and exposes one honest
+ * [DiscoveryUiState]: peers and group state come from the platform, socket
+ * and handshake state from the real transport. Nothing is fabricated.
  */
 @Singleton
 class WifiDirectDiscoveryRepository @Inject constructor(
-    @ApplicationContext private val context: Context,
-) : DiscoveryRepository {
+    private val wifiDirect: WifiDirectManager,
+    private val sessions: PeerSessionManager,
+    settings: SettingsRepository,
+    dispatchers: DispatcherProvider,
+) : DiscoveryRepository, WifiDirectManager.Listener, PeerSessionManager.Listener {
 
-    private val manager: WifiP2pManager? =
-        context.getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
-    private var channel: WifiP2pManager.Channel? = null
-    private var receiver: BroadcastReceiver? = null
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val generations = SessionGeneration()
+
+    @Volatile private var activeGeneration: Long = -1L
+    @Volatile private var discoveryRequested: Boolean = false
+    @Volatile private var localDisplayName: String = ""
 
     private val _state = MutableStateFlow(
         DiscoveryUiState(
-            wifiDirectSupported = context.packageManager
-                .hasSystemFeature(PackageManager.FEATURE_WIFI_DIRECT),
-            wifiEnabled = isWifiEnabled(),
+            wifiDirectSupported = wifiDirect.snapshot.value.supported,
+            wifiEnabled = wifiDirect.snapshot.value.wifiEnabled,
         )
     )
     override val state: StateFlow<DiscoveryUiState> = _state.asStateFlow()
 
-    private fun isWifiEnabled(): Boolean {
-        val wifi = context.applicationContext
-            .getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        return wifi?.isWifiEnabled == true
+    init {
+        wifiDirect.setListener(this)
+        scope.launch {
+            settings.settings.collect { localDisplayName = it.displayName }
+        }
+        scope.launch {
+            wifiDirect.snapshot.collect { snapshot ->
+                _state.update { current ->
+                    val discoveryState = when {
+                        current.isBusyConnecting || current.isConnected -> current.connectionState
+                        discoveryRequested && snapshot.peers.isNotEmpty() ->
+                            ConnectionState.DEVICE_FOUND
+                        discoveryRequested -> ConnectionState.DISCOVERING
+                        else -> current.connectionState
+                    }
+                    current.copy(
+                        connectionState = discoveryState,
+                        peers = snapshot.peers,
+                        wifiDirectSupported = snapshot.supported,
+                        wifiEnabled = snapshot.wifiEnabled,
+                        localDeviceName = snapshot.localDeviceName,
+                        isGroupOwner = if (current.isBusyConnecting || current.isConnected) {
+                            current.isGroupOwner
+                        } else {
+                            snapshot.isGroupOwner
+                        },
+                        groupOwnerAddress = snapshot.groupOwnerAddress ?: current.groupOwnerAddress,
+                    )
+                }
+            }
+        }
     }
 
-    @SuppressLint("MissingPermission") // Caller gates on PermissionManager; SecurityException handled.
     override fun startDiscovery() {
-        val p2p = manager
-        if (p2p == null || !_state.value.wifiDirectSupported) {
-            _state.update {
-                it.copy(
-                    connectionState = ConnectionState.FAILED,
-                    errorMessage = "Wi-Fi Direct is not supported on this device.",
-                )
-            }
-            return
-        }
-        if (!isWifiEnabled()) {
-            _state.update {
-                it.copy(
-                    connectionState = ConnectionState.FAILED,
-                    wifiEnabled = false,
-                    errorMessage = "Wi-Fi is turned off. Turn Wi-Fi on to discover nearby devices.",
-                )
-            }
-            return
-        }
-        ensureChannel(p2p)
-        registerReceiver(p2p)
-        _state.update {
-            it.copy(connectionState = ConnectionState.DISCOVERING, errorMessage = null, wifiEnabled = true)
-        }
-        try {
-            p2p.discoverPeers(channel, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() {
-                    // Peers arrive via WIFI_P2P_PEERS_CHANGED_ACTION.
-                }
-
-                override fun onFailure(reason: Int) {
-                    _state.update {
-                        it.copy(
-                            connectionState = ConnectionState.FAILED,
-                            errorMessage = discoveryFailureMessage(reason),
-                        )
-                    }
-                }
-            })
-        } catch (e: SecurityException) {
-            _state.update {
-                it.copy(
-                    connectionState = ConnectionState.FAILED,
-                    errorMessage = "Discovery permission was denied. Grant it to find nearby devices.",
-                )
-            }
-        }
+        if (_state.value.isBusyConnecting || _state.value.isConnected) return
+        discoveryRequested = true
+        transitionTo(ConnectionState.DISCOVERING, errorMessage = null)
+        wifiDirect.startDiscovery()
     }
 
     override fun stopDiscovery() {
-        try {
-            manager?.stopPeerDiscovery(channel, null)
-        } catch (_: SecurityException) {
-            // Permission revoked mid-discovery; state reset below still applies.
-        }
-        unregisterReceiver()
-        _state.update {
-            it.copy(
-                connectionState = if (it.peers.isEmpty()) ConnectionState.IDLE
+        discoveryRequested = false
+        wifiDirect.stopDiscovery()
+        if (!_state.value.isBusyConnecting && !_state.value.isConnected) {
+            transitionTo(
+                if (_state.value.peers.isEmpty()) ConnectionState.IDLE
                 else ConnectionState.DEVICE_FOUND,
                 errorMessage = null,
             )
         }
     }
 
-    private fun ensureChannel(p2p: WifiP2pManager) {
-        if (channel == null) {
-            channel = p2p.initialize(context, Looper.getMainLooper()) {
-                // Channel disconnected (e.g. Wi-Fi toggled); next start re-initialises.
-                channel = null
-            }
+    override fun connect(device: Device) {
+        if (_state.value.isBusyConnecting || _state.value.isConnected) return
+        if (device.deviceAddress.isBlank()) {
+            transitionTo(ConnectionState.FAILED, errorMessage = "That device reported no address.")
+            return
+        }
+        val generation = generations.next()
+        activeGeneration = generation
+        discoveryRequested = false
+        wifiDirect.stopDiscovery()
+        _state.update {
+            it.copy(
+                selectedPeer = device,
+                peerDisplayName = null,
+                sessionId = null,
+                pairingRequired = false,
+                errorMessage = null,
+            )
+        }
+        transitionTo(ConnectionState.CONNECTING, errorMessage = null)
+        wifiDirect.connect(device, generation)
+    }
+
+    override fun disconnect() {
+        val generation = activeGeneration
+        activeGeneration = -1L
+        generations.invalidate()
+        if (_state.value.isBusyConnecting || _state.value.isConnected) {
+            transitionTo(ConnectionState.DISCONNECTING, errorMessage = null)
+        }
+        sessions.stop()
+        wifiDirect.disconnect()
+        _state.update {
+            it.copy(
+                connectionState = ConnectionState.DISCONNECTED,
+                selectedPeer = null,
+                peerDisplayName = null,
+                sessionId = null,
+                isGroupOwner = false,
+                groupOwnerAddress = null,
+                pairingRequired = false,
+                errorMessage = null,
+            )
+        }
+        if (generation >= 0) {
+            // Session/platform callbacks for the old generation are now stale.
         }
     }
 
-    private fun registerReceiver(p2p: WifiP2pManager) {
-        if (receiver != null) return
-        val filter = IntentFilter().apply {
-            addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
-            addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
-            addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
-            addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
+    // WifiDirectManager.Listener
+
+    override fun onDiscoveryError(generation: Long, message: String) {
+        if (_state.value.isBusyConnecting || _state.value.isConnected) return
+        discoveryRequested = false
+        transitionTo(ConnectionState.FAILED, errorMessage = message)
+    }
+
+    override fun onConnectRequested(generation: Long) {
+        // Platform accepted the request; still CONNECTING until a group forms.
+        if (!isCurrent(generation)) return
+        transitionTo(ConnectionState.CONNECTING, errorMessage = null)
+    }
+
+    override fun onConnectFailed(generation: Long, message: String) {
+        if (!isCurrent(generation)) return
+        fail(generation, message)
+    }
+
+    override fun onGroupFormed(generation: Long, isGroupOwner: Boolean, groupOwnerAddress: String?) {
+        if (!isCurrent(generation)) return
+        val current = _state.value.connectionState
+        if (current != ConnectionState.CONNECTING && current != ConnectionState.GROUP_FORMED) return
+        _state.update {
+            it.copy(isGroupOwner = isGroupOwner, groupOwnerAddress = groupOwnerAddress)
         }
-        val r = object : BroadcastReceiver() {
-            @SuppressLint("MissingPermission")
-            override fun onReceive(ctx: Context, intent: Intent) {
-                when (intent.action) {
-                    WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
-                        val enabled = intent.getIntExtra(
-                            WifiP2pManager.EXTRA_WIFI_STATE,
-                            WifiP2pManager.WIFI_P2P_STATE_DISABLED,
-                        ) == WifiP2pManager.WIFI_P2P_STATE_ENABLED
-                        _state.update { it.copy(wifiEnabled = enabled) }
-                        if (!enabled) {
-                            _state.update {
-                                it.copy(
-                                    connectionState = ConnectionState.FAILED,
-                                    peers = emptyList(),
-                                    errorMessage = "Wi-Fi was turned off during discovery.",
-                                )
-                            }
-                        }
-                    }
-                    WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> {
-                        try {
-                            p2p.requestPeers(channel) { peerList ->
-                                val peers = peerList.deviceList
-                                    .map { it.toDomain() }
-                                    .distinctBy { it.deviceAddress }
-                                    .sortedBy { it.deviceName.lowercase() }
-                                _state.update {
-                                    it.copy(
-                                        peers = peers,
-                                        connectionState = if (peers.isEmpty()) {
-                                            ConnectionState.DISCOVERING
-                                        } else {
-                                            ConnectionState.DEVICE_FOUND
-                                        },
-                                    )
-                                }
-                            }
-                        } catch (_: SecurityException) {
-                            _state.update {
-                                it.copy(
-                                    connectionState = ConnectionState.FAILED,
-                                    errorMessage = "Discovery permission was revoked.",
-                                )
-                            }
-                        }
-                    }
-                }
-            }
+        transitionTo(ConnectionState.GROUP_FORMED, errorMessage = null)
+        val displayName = localDisplayName.ifBlank {
+            _state.value.localDeviceName ?: "AirMesh device"
         }
-        receiver = r
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(r, filter, Context.RECEIVER_NOT_EXPORTED)
+        if (isGroupOwner) {
+            sessions.startAsGroupOwner(generation, displayName, this)
+        } else if (groupOwnerAddress.isNullOrBlank()) {
+            fail(generation, "The group formed without an owner address.")
         } else {
-            @Suppress("UnspecifiedRegisterReceiverFlag")
-            context.registerReceiver(r, filter)
+            sessions.startAsClient(generation, groupOwnerAddress, displayName, this)
         }
     }
 
-    private fun unregisterReceiver() {
-        receiver?.let { runCatching { context.unregisterReceiver(it) } }
-        receiver = null
+    override fun onGroupLost(generation: Long) {
+        if (!isCurrent(generation)) return
+        // A not-formed report while still CONNECTING is normal negotiation.
+        if (_state.value.connectionState == ConnectionState.CONNECTING) return
+        fail(generation, "The Wi-Fi Direct group was lost.")
     }
 
-    private fun discoveryFailureMessage(reason: Int): String = when (reason) {
-        WifiP2pManager.P2P_UNSUPPORTED -> "Wi-Fi Direct is not supported on this device."
-        WifiP2pManager.BUSY -> "Wi-Fi Direct is busy. Wait a moment and scan again."
-        WifiP2pManager.ERROR -> "Discovery failed. Check Wi-Fi and try again."
-        else -> "Discovery failed (code $reason)."
+    override fun onWifiDisabled(generation: Long) {
+        if (!isCurrent(generation)) return
+        fail(generation, "Wi-Fi was turned off during the connection.")
     }
 
-    private fun WifiP2pDevice.toDomain(): Device = Device(
-        deviceAddress = deviceAddress ?: "",
-        deviceName = deviceName?.takeIf { it.isNotBlank() } ?: "Unknown device",
-        isGroupOwner = isGroupOwner,
-        status = when (status) {
-            WifiP2pDevice.AVAILABLE -> Device.DeviceStatus.AVAILABLE
-            WifiP2pDevice.INVITED -> Device.DeviceStatus.INVITED
-            WifiP2pDevice.CONNECTED -> Device.DeviceStatus.CONNECTED
-            WifiP2pDevice.FAILED -> Device.DeviceStatus.FAILED
-            else -> Device.DeviceStatus.UNAVAILABLE
-        },
-    )
+    // PeerSessionManager.Listener
+
+    override fun onState(generation: Long, state: ConnectionState, detail: String?) {
+        if (!isCurrent(generation)) return
+        transitionTo(state, errorMessage = detail)
+    }
+
+    override fun onConnected(generation: Long, sessionId: UUID, peer: PeerHelloInfo) {
+        if (!isCurrent(generation)) return
+        _state.update {
+            it.copy(
+                sessionId = sessionId.toString(),
+                peerDisplayName = peer.displayName,
+                pairingRequired = peer.pairingRequired,
+                errorMessage = null,
+            )
+        }
+        transitionTo(ConnectionState.CONNECTED, errorMessage = null)
+    }
+
+    override fun onDisconnected(generation: Long, reason: String?) {
+        if (!isCurrent(generation)) return
+        activeGeneration = -1L
+        generations.invalidate()
+        sessions.stop()
+        wifiDirect.disconnect()
+        _state.update {
+            it.copy(
+                connectionState = ConnectionState.DISCONNECTED,
+                selectedPeer = null,
+                peerDisplayName = null,
+                sessionId = null,
+                isGroupOwner = false,
+                groupOwnerAddress = null,
+                pairingRequired = false,
+                errorMessage = reason,
+            )
+        }
+    }
+
+    override fun onFailed(generation: Long, message: String) {
+        if (!isCurrent(generation)) return
+        fail(generation, message)
+    }
+
+    private fun fail(generation: Long, message: String) {
+        if (!isCurrent(generation)) return
+        activeGeneration = -1L
+        generations.invalidate()
+        sessions.stop()
+        wifiDirect.disconnect()
+        _state.update {
+            it.copy(
+                connectionState = ConnectionState.FAILED,
+                sessionId = null,
+                peerDisplayName = null,
+                pairingRequired = false,
+                errorMessage = message,
+            )
+        }
+    }
+
+    private fun isCurrent(generation: Long): Boolean =
+        generation == activeGeneration && generations.isCurrent(generation)
+
+    private fun transitionTo(next: ConnectionState, errorMessage: String?) {
+        _state.update { current ->
+            current.copy(
+                connectionState = ConnectionStateMachine.transition(current.connectionState, next),
+                errorMessage = errorMessage,
+            )
+        }
+    }
 }

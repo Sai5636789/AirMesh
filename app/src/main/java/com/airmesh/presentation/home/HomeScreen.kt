@@ -63,6 +63,8 @@ import javax.inject.Inject
 data class HomeUiState(
     val displayName: String = "",
     val connectionState: ConnectionState = ConnectionState.IDLE,
+    val peerName: String? = null,
+    val pairingRequired: Boolean = false,
     val nearbyCount: Int? = null,
     val activeTransfers: List<TransferSession> = emptyList(),
     val recentTransfers: List<TransferSession> = emptyList(),
@@ -84,6 +86,8 @@ class HomeViewModel @Inject constructor(
         HomeUiState(
             displayName = settings.displayName,
             connectionState = discoveryState.connectionState,
+            peerName = discoveryState.peerDisplayName ?: discoveryState.selectedPeer?.deviceName,
+            pairingRequired = discoveryState.pairingRequired,
             // Only claim a nearby count when discovery has actually run.
             nearbyCount = if (discoveryState.connectionState == ConnectionState.IDLE) {
                 null
@@ -156,7 +160,14 @@ fun HomeScreen(
                         )
                         Text(
                             when (state.connectionState) {
-                                ConnectionState.CONNECTED -> "Connected to a nearby device"
+                                ConnectionState.CONNECTED ->
+                                    "Connected to ${state.peerName ?: "a nearby device"}" +
+                                        if (state.pairingRequired) " · pairing required" else ""
+                                ConnectionState.CONNECTING,
+                                ConnectionState.GROUP_FORMED,
+                                ConnectionState.SOCKET_CONNECTING,
+                                ConnectionState.AUTHENTICATING ->
+                                    "Connecting to ${state.peerName ?: "a nearby device"}…"
                                 ConnectionState.DISCOVERING -> "Scanning for nearby devices…"
                                 ConnectionState.DEVICE_FOUND ->
                                     "${state.nearbyCount ?: 0} nearby device(s) found"

@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import com.airmesh.core.common.DispatcherProvider
 import com.airmesh.core.database.AirMeshDatabase
+import com.airmesh.core.network.DirectTcpPeerTransport
+import com.airmesh.core.network.PeerTransport
 import com.airmesh.data.discovery.WifiDirectDiscoveryRepository
 import com.airmesh.data.repositories.DataStoreSettingsRepository
 import com.airmesh.data.repositories.RoomTransferHistoryRepository
@@ -49,5 +51,6 @@ abstract class RepositoryModule {
     @Binds abstract fun trustedDevices(impl: RoomTrustedDeviceRepository): TrustedDeviceRepository
     @Binds abstract fun settings(impl: DataStoreSettingsRepository): SettingsRepository
     @Binds abstract fun discovery(impl: WifiDirectDiscoveryRepository): DiscoveryRepository
+    @Binds abstract fun peerTransport(impl: DirectTcpPeerTransport): PeerTransport
     @Binds abstract fun selectedFiles(impl: SafSelectedFilesRepository): SelectedFilesRepository
 }
