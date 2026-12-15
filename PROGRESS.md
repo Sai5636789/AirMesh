@@ -60,3 +60,57 @@ Verification (build VM, 2026-12-12):
   Nearby, File selection, Transfer, History, Trusted devices, Settings.
 - APK: not produced in this VM (Gradle blocker above). Emulator launch,
   physical-device and Wi-Fi Direct verification: pending Mac/devices.
+
+## Wi-Fi Direct connection and networking protocol
+
+Built:
+- Dedicated `WifiDirectManager`: channel lifecycle, broadcast handling
+  (state/peers/connection/this-device/discovery), deduplicated discovery,
+  real connection requests, group-formation reporting, group-owner
+  identification, cancel/disconnect/group removal, permission-revocation and
+  Wi-Fi-off handling, generation tokens so stale callbacks cannot update a
+  newer attempt.
+- Connection state machine with validated transitions
+  (IDLE → DISCOVERING → DEVICE_FOUND → CONNECTING → GROUP_FORMED →
+  SOCKET_CONNECTING → AUTHENTICATING → CONNECTED → DISCONNECTING →
+  DISCONNECTED, FAILED from active states), exposed via StateFlow.
+- Versioned binary protocol v1: length-prefixed framing (magic, version,
+  type, flags, session/transfer UUIDs, payload length validated before
+  allocation), all 14 message types (HELLO, HELLO_ACK, PAIRING_REQUIRED,
+  TRANSFER_OFFER/ACCEPT/REJECT, FILE_METADATA, FILE_CHUNK, FILE_COMPLETE,
+  TRANSFER_COMPLETE, TRANSFER_CANCEL, TRANSFER_ERROR, PING, PONG), strict
+  field validation, no Java object serialization. See docs/protocol.md.
+- TCP transport abstraction: group owner listens on port 8988, the other
+  device connects (with brief retry while the owner's socket starts);
+  connect/read/accept timeouts, bounded buffers, framed send/receive,
+  cancellation that closes the blocking socket, structured cleanup. The
+  same transport serves loopback/same-LAN tests without simulating
+  discovery. See docs/networking.md.
+- Handshake with version/capability negotiation. It is unauthenticated
+  until pairing/TLS: the UI states pairing is required before transfer,
+  incoming offers are rejected, and no file payload moves yet.
+- Nearby UI on real connection state: Connect performs the real Wi-Fi
+  Direct flow, connecting/connected banner with Cancel/Disconnect, honest
+  status and error text. Home reflects connecting/connected peer.
+
+Verification (build VM, 2026-12-15):
+- Full Kotlin compile of all 45 repository source files (main + test) plus
+  a generated BuildConfig stub, Kotlin 2.0.21 + Compose compiler plugin
+  against the real dependency jars and android.jar API 35: 0 errors,
+  0 warnings, 376 class files. Hilt/Room annotation processing is not part
+  of this manual compile (Gradle still cannot run in this VM — Java TCP is
+  intercepted by the sandbox, breaking the Gradle daemon channel).
+- JVM unit tests run: 29/31 passed. The 14 foundation tests still pass;
+  new coverage: protocol codec round-trips for all 14 message types,
+  malformed magic/version/type/flags, oversized-length rejection from the
+  header, truncation, trailing bytes, invalid offer totals, path-traversal
+  names (8), state machine + generation guard (4), handshake over in-memory
+  channels (2), accept-cancellation closing the listening socket (1).
+- Attempted but blocked by sandbox TCP interception (client connect()
+  succeeds to an interceptor even for a closed port; the local server never
+  accepts): loopback handshake/ping-pong and closed-port failure tests (2).
+  They are written for a normal machine/CI and are not claimed as passing.
+- Written but not run (need Gradle/Android runtime): Room/DataStore
+  Robolectric tests, Paparazzi screenshots. APK/Lint not produced here.
+- Physical Wi-Fi Direct discovery, group formation and peer connection:
+  pending two Android devices; never claimed from JVM results.

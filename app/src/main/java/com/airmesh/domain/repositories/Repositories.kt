@@ -50,14 +50,34 @@ data class DiscoveryUiState(
     val errorMessage: String? = null,
     val wifiDirectSupported: Boolean = true,
     val wifiEnabled: Boolean = true,
-)
+    val localDeviceName: String? = null,
+    val selectedPeer: Device? = null,
+    val peerDisplayName: String? = null,
+    val sessionId: String? = null,
+    val isGroupOwner: Boolean = false,
+    val groupOwnerAddress: String? = null,
+    val pairingRequired: Boolean = false,
+) {
+    val isBusyConnecting: Boolean
+        get() = connectionState in setOf(
+            ConnectionState.CONNECTING,
+            ConnectionState.GROUP_FORMED,
+            ConnectionState.SOCKET_CONNECTING,
+            ConnectionState.AUTHENTICATING,
+            ConnectionState.DISCONNECTING,
+        )
+    val isConnected: Boolean get() = connectionState == ConnectionState.CONNECTED
+}
 
-/** Nearby-device discovery. Implementations must report only devices the
- * platform actually returns — never fabricated peers. */
+/** Nearby-device discovery and connection. Implementations must report only
+ * devices and connection states the platform/transport actually produced —
+ * never fabricated peers or progress. */
 interface DiscoveryRepository {
     val state: StateFlow<DiscoveryUiState>
     fun startDiscovery()
     fun stopDiscovery()
+    fun connect(device: Device)
+    fun disconnect()
 }
 
 /** Metadata for files the user picked through the Storage Access Framework. */

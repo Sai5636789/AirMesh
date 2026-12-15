@@ -21,11 +21,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Radar
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -99,6 +101,8 @@ class NearbyViewModel @Inject constructor(
 
     fun startScan() = discovery.startDiscovery()
     fun stopScan() = discovery.stopDiscovery()
+    fun connect(device: Device) = discovery.connect(device)
+    fun disconnect() = discovery.disconnect()
     fun onPermissionDenied() {
         _events.tryEmit("Discovery permission denied — AirMesh cannot find nearby devices without it.")
     }
@@ -108,14 +112,18 @@ class NearbyViewModel @Inject constructor(
 fun NearbyRoute(viewModel: NearbyViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
     var permissionDenied by remember { mutableStateOf(false) }
+    var pendingDevice by remember { mutableStateOf<Device?>(null) }
     val (granted, request) = rememberPermissionRequest(
         PermissionManager.discoveryPermissions()
     ) { allGranted ->
         if (allGranted) {
             permissionDenied = false
-            viewModel.startScan()
+            val device = pendingDevice
+            pendingDevice = null
+            if (device != null) viewModel.connect(device) else viewModel.startScan()
         } else {
             permissionDenied = true
+            pendingDevice = null
             viewModel.onPermissionDenied()
         }
     }
@@ -125,6 +133,13 @@ fun NearbyRoute(viewModel: NearbyViewModel = hiltViewModel()) {
         permissionDenied = permissionDenied,
         onScanClick = { if (granted) viewModel.startScan() else request() },
         onStopClick = viewModel::stopScan,
+        onConnectClick = { device ->
+            if (granted) viewModel.connect(device) else {
+                pendingDevice = device
+                request()
+            }
+        },
+        onDisconnectClick = viewModel::disconnect,
     )
 }
 
@@ -135,8 +150,12 @@ fun NearbyScreen(
     permissionDenied: Boolean = false,
     onScanClick: () -> Unit = {},
     onStopClick: () -> Unit = {},
+    onConnectClick: (Device) -> Unit = {},
+    onDisconnectClick: () -> Unit = {},
 ) {
     val scanning = state.connectionState == ConnectionState.DISCOVERING
+    val busy = state.isBusyConnecting
+    val connected = state.isConnected
     Column(
         Modifier
             .fillMaxSize()
@@ -154,10 +173,23 @@ fun NearbyScreen(
             when {
                 !state.wifiDirectSupported -> "Wi-Fi Direct is not supported on this device."
                 !state.wifiEnabled -> "Wi-Fi is turned off. Turn it on to discover nearby devices."
+                connected -> "Connected to ${state.peerDisplayName ?: state.selectedPeer?.deviceName ?: "nearby device"}" +
+                    if (state.pairingRequired) " · pairing required before transfer" else ""
+                state.connectionState == ConnectionState.CONNECTING ->
+                    "Connecting to ${state.selectedPeer?.deviceName ?: "device"}…"
+                state.connectionState == ConnectionState.GROUP_FORMED ->
+                    "Group formed — opening the secure channel…"
+                state.connectionState == ConnectionState.SOCKET_CONNECTING ->
+                    "Opening connection to ${state.selectedPeer?.deviceName ?: "device"}…"
+                state.connectionState == ConnectionState.AUTHENTICATING ->
+                    "Negotiating protocol with ${state.selectedPeer?.deviceName ?: "device"}…"
+                state.connectionState == ConnectionState.DISCONNECTING -> "Disconnecting…"
                 scanning -> "Scanning for nearby devices…"
                 state.peers.isNotEmpty() -> "${state.peers.size} device(s) nearby"
                 state.connectionState == ConnectionState.FAILED ->
                     state.errorMessage ?: "Discovery failed."
+                state.connectionState == ConnectionState.DISCONNECTED ->
+                    state.errorMessage ?: "Disconnected"
                 else -> "Ready to scan"
             },
             style = MaterialTheme.typography.bodyLarge,
@@ -178,12 +210,48 @@ fun NearbyScreen(
         } else {
             Button(
                 onClick = onScanClick,
-                enabled = state.wifiDirectSupported,
+                enabled = state.wifiDirectSupported && !busy && !connected,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
             ) {
                 Icon(Icons.Filled.Radar, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text("Scan for devices", fontWeight = FontWeight.SemiBold)
+            }
+        }
+
+        if (busy || connected) {
+            Spacer(Modifier.height(14.dp))
+            AirMeshCard {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (busy) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp)
+                    } else {
+                        Icon(Icons.Filled.Wifi, contentDescription = null, tint = AirMeshColors.Success)
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            state.peerDisplayName ?: state.selectedPeer?.deviceName ?: "Nearby device",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            when {
+                                connected && state.pairingRequired ->
+                                    "Protocol session established. Authenticated pairing is required before files can transfer."
+                                connected -> "Connected over Wi-Fi Direct."
+                                state.isGroupOwner -> "This device is the group owner."
+                                else -> "Wi-Fi Direct connection in progress."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(onClick = onDisconnectClick) {
+                        Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (connected) "Disconnect" else "Cancel")
+                    }
+                }
             }
         }
 
@@ -223,7 +291,7 @@ fun NearbyScreen(
                     },
                 )
             } else {
-                state.peers.forEach { device -> DeviceRow(device) }
+                state.peers.forEach { device -> DeviceRow(device, state, onConnectClick) }
             }
         }
         Spacer(Modifier.height(28.dp))
@@ -231,7 +299,14 @@ fun NearbyScreen(
 }
 
 @Composable
-private fun DeviceRow(device: Device) {
+private fun DeviceRow(
+    device: Device,
+    state: DiscoveryUiState,
+    onConnectClick: (Device) -> Unit,
+) {
+    val isSelected = state.selectedPeer?.deviceAddress == device.deviceAddress
+    val canConnect = !state.isBusyConnecting && !state.isConnected &&
+        device.status in setOf(Device.DeviceStatus.AVAILABLE, Device.DeviceStatus.INVITED)
     Row(
         Modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -268,9 +343,15 @@ private fun DeviceRow(device: Device) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        // Connection establishment lands with the transport milestone; the
-        // button stays disabled rather than pretending to connect.
-        OutlinedButton(onClick = {}, enabled = false) { Text("Connect") }
+        OutlinedButton(onClick = { onConnectClick(device) }, enabled = canConnect) {
+            Text(
+                when {
+                    isSelected && state.isConnected -> "Connected"
+                    isSelected && state.isBusyConnecting -> "Connecting…"
+                    else -> "Connect"
+                }
+            )
+        }
     }
 }
 

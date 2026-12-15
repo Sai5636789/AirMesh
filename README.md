@@ -11,11 +11,15 @@ portfolio project in native Android, mobile networking and applied security.
 
 ## Status
 
-Foundation milestone complete: architecture, persistence, settings, design
-system, all primary screens, real Wi-Fi Direct discovery, and version-aware
-permissions. Connection establishment, the transfer engine, authenticated
-pairing/TLS and the foreground service are the next milestones — see
-PROGRESS.md for exactly what is built and verified, and what is not yet.
+Foundation and networking milestones complete: architecture, persistence,
+settings, design system, all primary screens, real Wi-Fi Direct discovery
+and connection/group formation, a versioned framed binary protocol, TCP
+transport with timeouts and cancellation, and version-aware permissions.
+The transfer engine, authenticated pairing/TLS and the foreground service
+are the next milestones — see PROGRESS.md for exactly what is built and
+verified, and what is not yet. The current handshake is unauthenticated:
+the app states that pairing is required before files can transfer, and no
+file payload moves yet.
 
 Nothing in the production UI is simulated: nearby devices come from the
 platform, file metadata comes from the Storage Access Framework, and history
@@ -69,5 +73,6 @@ APIs; targetSdk/compileSdk 35.
 
 - Physical Wi-Fi Direct behaviour must be verified on real devices; JVM and
   emulator results do not prove it.
-- Connection/transport, transfer engine, pairing/TLS and background service
-  are upcoming milestones (see PROGRESS.md).
+- Transfer engine, pairing/TLS and background service are upcoming
+  milestones (see PROGRESS.md). Until pairing/TLS lands, a connected
+  session is explicitly unauthenticated and carries no file payload.
