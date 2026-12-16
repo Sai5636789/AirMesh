@@ -2,15 +2,19 @@ package com.airmesh.domain.usecases
 
 import com.airmesh.core.designsystem.ThemePreference
 import com.airmesh.core.model.Device
+import com.airmesh.core.model.FileMetadata
 import com.airmesh.core.model.TransferSession
 import com.airmesh.core.model.TransferState
 import com.airmesh.core.model.TrustedDevice
 import com.airmesh.domain.repositories.DiscoveryRepository
 import com.airmesh.domain.repositories.SettingsRepository
+import com.airmesh.domain.repositories.TransferController
 import com.airmesh.domain.repositories.TransferHistoryRepository
+import com.airmesh.domain.repositories.TransferUiState
 import com.airmesh.domain.repositories.TrustedDeviceRepository
 import com.airmesh.domain.repositories.UserSettings
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
 
 class ObserveRecentTransfersUseCase @Inject constructor(
@@ -39,11 +43,47 @@ class ClearHistoryUseCase @Inject constructor(
 
 class CancelTransferUseCase @Inject constructor(
     private val repository: TransferHistoryRepository,
+    private val controller: TransferController,
 ) {
-    /** Marks a non-terminal session cancelled. The live engine hooks into
-     * this state change once the transfer pipeline lands. */
-    suspend operator fun invoke(transferId: String) =
-        repository.updateState(transferId, TransferState.CANCELLED)
+    /**
+     * Cancels the live engine transfer when [transferId] is the active one
+     * (the peer is notified and partial data cleaned up); otherwise marks a
+     * stale non-terminal history record cancelled.
+     */
+    suspend operator fun invoke(transferId: String) {
+        if (controller.state.value.activeTransferId == transferId &&
+            controller.state.value.isTransferActive
+        ) {
+            controller.cancelActive()
+        } else {
+            repository.updateState(transferId, TransferState.CANCELLED)
+        }
+    }
+}
+
+class ObserveTransferStateUseCase @Inject constructor(
+    private val controller: TransferController,
+) {
+    operator fun invoke(): StateFlow<TransferUiState> = controller.state
+}
+
+class SendFilesUseCase @Inject constructor(
+    private val controller: TransferController,
+) {
+    /** Returns the transfer ID, or null when the send could not start. */
+    operator fun invoke(files: List<FileMetadata>): String? = controller.sendFiles(files)
+}
+
+class AcceptIncomingTransferUseCase @Inject constructor(
+    private val controller: TransferController,
+) {
+    operator fun invoke() = controller.acceptIncoming()
+}
+
+class RejectIncomingTransferUseCase @Inject constructor(
+    private val controller: TransferController,
+) {
+    operator fun invoke() = controller.rejectIncoming()
 }
 
 class ConnectToPeerUseCase @Inject constructor(

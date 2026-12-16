@@ -6,14 +6,22 @@ import com.airmesh.core.common.DispatcherProvider
 import com.airmesh.core.database.AirMeshDatabase
 import com.airmesh.core.network.DirectTcpPeerTransport
 import com.airmesh.core.network.PeerTransport
+import com.airmesh.core.transfer.FileTransferEngine
+import com.airmesh.core.transfer.IncomingFileStore
+import com.airmesh.core.transfer.OutgoingPreparer
+import com.airmesh.core.transfer.TransferConfig
 import com.airmesh.data.discovery.WifiDirectDiscoveryRepository
 import com.airmesh.data.repositories.DataStoreSettingsRepository
 import com.airmesh.data.repositories.RoomTransferHistoryRepository
 import com.airmesh.data.repositories.RoomTrustedDeviceRepository
 import com.airmesh.data.repositories.SafSelectedFilesRepository
+import com.airmesh.data.transfer.AndroidIncomingFileStore
+import com.airmesh.data.transfer.SafOutgoingPreparer
+import com.airmesh.data.transfer.TransferCoordinator
 import com.airmesh.domain.repositories.DiscoveryRepository
 import com.airmesh.domain.repositories.SelectedFilesRepository
 import com.airmesh.domain.repositories.SettingsRepository
+import com.airmesh.domain.repositories.TransferController
 import com.airmesh.domain.repositories.TransferHistoryRepository
 import com.airmesh.domain.repositories.TrustedDeviceRepository
 import dagger.Binds
@@ -41,6 +49,15 @@ object AppModule {
     @Provides fun transferFileDao(db: AirMeshDatabase) = db.transferFileDao()
     @Provides fun transferAttemptDao(db: AirMeshDatabase) = db.transferAttemptDao()
     @Provides fun trustedDeviceDao(db: AirMeshDatabase) = db.trustedDeviceDao()
+
+    @Provides fun transferConfig(): TransferConfig = TransferConfig()
+
+    @Provides
+    @Singleton
+    fun transferEngine(
+        dispatchers: DispatcherProvider,
+        config: TransferConfig,
+    ): FileTransferEngine = FileTransferEngine(dispatchers, config)
 }
 
 @Module
@@ -53,4 +70,7 @@ abstract class RepositoryModule {
     @Binds abstract fun discovery(impl: WifiDirectDiscoveryRepository): DiscoveryRepository
     @Binds abstract fun peerTransport(impl: DirectTcpPeerTransport): PeerTransport
     @Binds abstract fun selectedFiles(impl: SafSelectedFilesRepository): SelectedFilesRepository
+    @Binds abstract fun incomingFileStore(impl: AndroidIncomingFileStore): IncomingFileStore
+    @Binds abstract fun outgoingPreparer(impl: SafOutgoingPreparer): OutgoingPreparer
+    @Binds abstract fun transferController(impl: TransferCoordinator): TransferController
 }

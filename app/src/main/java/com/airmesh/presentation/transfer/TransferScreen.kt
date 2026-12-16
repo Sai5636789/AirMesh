@@ -59,11 +59,16 @@ class TransferViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     repository: TransferHistoryRepository,
     private val cancelTransfer: CancelTransferUseCase,
+    observeTransferState: com.airmesh.domain.usecases.ObserveTransferStateUseCase,
 ) : ViewModel() {
     private val transferId: String = savedStateHandle.get<String>("transferId") ?: ""
 
     val session: StateFlow<TransferSession?> = repository.observeSession(transferId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    /** Live engine state; overlaid on the persisted record while active. */
+    val liveState: StateFlow<com.airmesh.domain.repositories.TransferUiState> =
+        observeTransferState()
 
     fun cancel() {
         viewModelScope.launch { cancelTransfer(transferId) }
@@ -76,12 +81,24 @@ fun TransferRoute(
     viewModel: TransferViewModel = hiltViewModel(),
 ) {
     val session by viewModel.session.collectAsState()
-    TransferScreen(session = session, onBack = onBack, onCancel = viewModel::cancel)
+    val live by viewModel.liveState.collectAsState()
+    val liveForThis = live.takeIf { it.activeTransferId == session?.transferId }
+    TransferScreen(
+        session = session,
+        liveProgress = liveForThis?.progress,
+        liveState = liveForThis?.activeState,
+        currentFileName = liveForThis?.currentFileName,
+        onBack = onBack,
+        onCancel = viewModel::cancel,
+    )
 }
 
 @Composable
 fun TransferScreen(
     session: TransferSession?,
+    liveProgress: com.airmesh.core.model.TransferProgress? = null,
+    liveState: com.airmesh.core.model.TransferState? = null,
+    currentFileName: String? = null,
     onBack: () -> Unit = {},
     onCancel: () -> Unit = {},
 ) {
@@ -109,7 +126,8 @@ fun TransferScreen(
                 )
             }
         } else {
-            val progress = session.progress
+            val progress = liveProgress ?: session.progress
+            val displayState = liveState ?: session.state
             AirMeshCard {
                 Row(
                     Modifier.fillMaxWidth(),
@@ -131,7 +149,7 @@ fun TransferScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    StateChip(session.state)
+                    StateChip(displayState)
                 }
                 Spacer(Modifier.height(20.dp))
                 Row(
@@ -145,8 +163,8 @@ fun TransferScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        "${Formatters.bytes(session.bytesTransferred)} of " +
-                            Formatters.bytes(session.totalBytes),
+                        "${Formatters.bytes(progress.bytesTransferred)} of " +
+                            Formatters.bytes(progress.totalBytes),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -178,6 +196,16 @@ fun TransferScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             color = AirMeshColors.Success,
                             fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+                currentFileName?.let { name ->
+                    if (!displayState.isTerminal) {
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            "Current file: $name",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }
@@ -215,7 +243,7 @@ fun TransferScreen(
                 }
             }
 
-            if (!session.state.isTerminal) {
+            if (!displayState.isTerminal) {
                 Spacer(Modifier.height(20.dp))
                 Button(
                     onClick = onCancel,

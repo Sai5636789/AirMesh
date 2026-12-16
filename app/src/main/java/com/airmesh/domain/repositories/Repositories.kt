@@ -4,6 +4,8 @@ import com.airmesh.core.designsystem.ThemePreference
 import com.airmesh.core.model.ConnectionState
 import com.airmesh.core.model.Device
 import com.airmesh.core.model.FileMetadata
+import com.airmesh.core.model.IntegrityStatus
+import com.airmesh.core.model.TransferProgress
 import com.airmesh.core.model.TransferSession
 import com.airmesh.core.model.TransferState
 import com.airmesh.core.model.TrustedDevice
@@ -17,6 +19,23 @@ interface TransferHistoryRepository {
     fun observeSession(transferId: String): Flow<TransferSession?>
     suspend fun recordSession(session: TransferSession)
     suspend fun updateState(transferId: String, state: TransferState, errorMessage: String? = null)
+    /** Throttled progress checkpoint; callers must not write per chunk. */
+    suspend fun updateProgress(transferId: String, bytesTransferred: Long, totalBytes: Long)
+    suspend fun updateIntegrity(transferId: String, integrity: IntegrityStatus)
+    suspend fun updateFileResult(
+        transferId: String,
+        fileId: String,
+        bytesTransferred: Long,
+        integrity: IntegrityStatus,
+        savedUri: String?,
+    )
+    suspend fun recordAttempt(
+        transferId: String,
+        startedAtEpochMillis: Long,
+        endedAtEpochMillis: Long?,
+        resultState: TransferState?,
+        errorMessage: String?,
+    )
     suspend fun clearHistory()
 }
 
@@ -83,4 +102,46 @@ interface DiscoveryRepository {
 /** Metadata for files the user picked through the Storage Access Framework. */
 interface SelectedFilesRepository {
     suspend fun describe(uris: List<String>): List<FileMetadata>
+}
+
+/** An incoming transfer request awaiting the user's explicit decision.
+ * No payload moves until [TransferController.acceptIncoming] is called. */
+data class IncomingOffer(
+    val transferId: String,
+    val peerName: String,
+    val files: List<FileMetadata>,
+    val totalBytes: Long,
+)
+
+/** Live engine state for the UI; persisted history remains the record. */
+data class TransferUiState(
+    val activeTransferId: String? = null,
+    val activeState: TransferState? = null,
+    val progress: TransferProgress? = null,
+    val currentFileName: String? = null,
+    val incomingOffer: IncomingOffer? = null,
+    val errorMessage: String? = null,
+    /** True only over an authenticated (paired/TLS) session. Until pairing
+     * lands this is always false and payload transfer is refused honestly. */
+    val payloadAllowed: Boolean = false,
+    val peerName: String? = null,
+) {
+    val isTransferActive: Boolean
+        get() = activeTransferId != null && activeState?.isTerminal == false
+}
+
+/**
+ * Drives the transfer engine over the current peer session. Implementations
+ * enforce receiver consent and refuse payload over unauthenticated sessions.
+ */
+interface TransferController {
+    val state: StateFlow<TransferUiState>
+
+    /** Prepares and offers [files] to the connected peer. Returns the
+     * transfer ID, or null when the send could not start (see state error). */
+    fun sendFiles(files: List<FileMetadata>): String?
+
+    fun acceptIncoming()
+    fun rejectIncoming()
+    fun cancelActive()
 }

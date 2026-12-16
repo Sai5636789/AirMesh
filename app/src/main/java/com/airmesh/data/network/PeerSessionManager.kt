@@ -32,8 +32,10 @@ import kotlinx.coroutines.withTimeout
  * loop. All state changes are reported through [Listener] with the session
  * generation so stale sessions cannot update newer UI state.
  *
- * Until authenticated pairing/TLS lands, a connected session is explicitly
- * unauthenticated: offers are rejected and no file payload is accepted.
+ * Transfer-scoped messages are delegated to [transferHandler] (the transfer
+ * coordinator), which enforces receiver consent and the authenticated-
+ * session gate: until pairing/TLS lands, a connected session is explicitly
+ * unauthenticated and the coordinator refuses payload in both directions.
  */
 @Singleton
 class PeerSessionManager @Inject constructor(
@@ -46,6 +48,16 @@ class PeerSessionManager @Inject constructor(
         fun onDisconnected(generation: Long, reason: String?)
         fun onFailed(generation: Long, message: String)
     }
+
+    /** Receives the live connection and every transfer-scoped frame. */
+    interface TransferHandler {
+        fun onSessionReady(connection: PeerConnection, peer: PeerHelloInfo)
+        fun onSessionEnded()
+        /** Returns true when the message was consumed by the transfer layer. */
+        suspend fun onTransferMessage(message: ProtocolMessage): Boolean
+    }
+
+    @Volatile var transferHandler: TransferHandler? = null
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private val nonce = AtomicLong(0)
@@ -97,6 +109,7 @@ class PeerSessionManager @Inject constructor(
         connection = null
         server?.close()
         server = null
+        transferHandler?.onSessionEnded()
     }
 
     private fun start(generation: Long, listener: Listener, block: suspend () -> Unit) {
@@ -171,6 +184,7 @@ class PeerSessionManager @Inject constructor(
         }
         if (activeGeneration != generation) return
         listener.onConnected(generation, peerConnection.sessionId, peer)
+        transferHandler?.onSessionReady(peerConnection, peer)
         runMessageLoop(generation, peerConnection, listener)
     }
 
@@ -206,17 +220,43 @@ class PeerSessionManager @Inject constructor(
                     )
                     is ProtocolMessage.Pong -> Unit // keepalive acknowledgement
                     is ProtocolMessage.PairingRequired -> Unit // already surfaced at handshake
-                    is ProtocolMessage.TransferOffer -> peerConnection.send(
-                        ProtocolMessage.TransferReject(
-                            sessionId = peerConnection.sessionId,
-                            transferId = message.transferId,
-                            reason = "Authenticated pairing is required before files can transfer.",
-                        )
-                    )
-                    is ProtocolMessage.TransferCancel ->
-                        listener.onDisconnected(generation, message.reason.ifBlank { null })
-                    is ProtocolMessage.TransferErrorMessage ->
-                        listener.onFailed(generation, message.message)
+                    is ProtocolMessage.TransferOffer,
+                    is ProtocolMessage.TransferAccept,
+                    is ProtocolMessage.TransferReject,
+                    is ProtocolMessage.FileMetadataMessage,
+                    is ProtocolMessage.FileChunk,
+                    is ProtocolMessage.FileComplete,
+                    is ProtocolMessage.TransferComplete,
+                    is ProtocolMessage.TransferCancel,
+                    is ProtocolMessage.TransferErrorMessage -> {
+                        val handled = transferHandler?.onTransferMessage(message) ?: false
+                        if (!handled) {
+                            when (message) {
+                                is ProtocolMessage.TransferOffer -> peerConnection.send(
+                                    ProtocolMessage.TransferReject(
+                                        sessionId = peerConnection.sessionId,
+                                        transferId = message.transferId,
+                                        reason = "Authenticated pairing is required " +
+                                            "before files can transfer.",
+                                    )
+                                )
+                                is ProtocolMessage.TransferCancel ->
+                                    listener.onDisconnected(
+                                        generation, message.reason.ifBlank { null })
+                                is ProtocolMessage.TransferErrorMessage ->
+                                    listener.onFailed(generation, message.message)
+                                else -> peerConnection.send(
+                                    ProtocolMessage.TransferErrorMessage(
+                                        sessionId = peerConnection.sessionId,
+                                        transferId = message.transferId,
+                                        code = "unexpected_message",
+                                        message = "${message.type.name} is not accepted " +
+                                            "in this session state.",
+                                    )
+                                )
+                            }
+                        }
+                    }
                     else -> peerConnection.send(
                         ProtocolMessage.TransferErrorMessage(
                             sessionId = peerConnection.sessionId,
@@ -229,6 +269,7 @@ class PeerSessionManager @Inject constructor(
             }
         } finally {
             keepalive.cancel()
+            transferHandler?.onSessionEnded()
         }
     }
 
