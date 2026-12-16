@@ -58,3 +58,17 @@ range, replies `HELLO_ACK`, and — until authenticated pairing exists —
 `PAIRING_REQUIRED`. A completed handshake means the protocol session is
 established, **not** that the peer is authenticated. No file payload may
 move before authenticated pairing/TLS plus explicit receiver acceptance.
+
+## Transfer exchange
+
+`TRANSFER_OFFER` carries validated metadata for every file; no payload byte
+moves before `TRANSFER_ACCEPT`. Each accepted file then streams as
+`FILE_METADATA`, sequential `FILE_CHUNK` frames at exact offsets, and
+`FILE_COMPLETE` with the sender's SHA-256. The sender ends with
+`TRANSFER_COMPLETE` (file count + total bytes); after verifying and
+publishing every file, the receiver acknowledges with its own
+`TRANSFER_COMPLETE` carrying the same totals, and only then does the
+sender report completion. Verification, storage, or protocol failures are
+reported as `TRANSFER_ERROR` with a stable code (`integrity_failed`,
+`storage_failed`, `protocol_violation`); either side may send
+`TRANSFER_CANCEL` at any point. See docs/transfer-engine.md.

@@ -49,6 +49,7 @@ private fun TransferFileEntity.toDomain(): FileMetadata = FileMetadata(
 class RoomTransferHistoryRepository @Inject constructor(
     private val sessionDao: TransferSessionDao,
     private val fileDao: TransferFileDao,
+    private val attemptDao: com.airmesh.core.database.TransferAttemptDao,
 ) : TransferHistoryRepository {
 
     override fun observeHistory(): Flow<List<TransferSession>> =
@@ -115,6 +116,38 @@ class RoomTransferHistoryRepository @Inject constructor(
     }
 
     override suspend fun clearHistory() = sessionDao.deleteAll()
+
+    override suspend fun updateProgress(transferId: String, bytesTransferred: Long, totalBytes: Long) =
+        sessionDao.updateProgress(transferId, bytesTransferred, totalBytes)
+
+    override suspend fun updateIntegrity(transferId: String, integrity: IntegrityStatus) =
+        sessionDao.updateIntegrity(transferId, integrity)
+
+    override suspend fun updateFileResult(
+        transferId: String,
+        fileId: String,
+        bytesTransferred: Long,
+        integrity: IntegrityStatus,
+        savedUri: String?,
+    ) = fileDao.updateResult(transferId, fileId, bytesTransferred, integrity, savedUri)
+
+    override suspend fun recordAttempt(
+        transferId: String,
+        startedAtEpochMillis: Long,
+        endedAtEpochMillis: Long?,
+        resultState: TransferState?,
+        errorMessage: String?,
+    ) {
+        attemptDao.insert(
+            com.airmesh.core.database.TransferAttemptEntity(
+                transferId = transferId,
+                startedAtEpochMillis = startedAtEpochMillis,
+                endedAtEpochMillis = endedAtEpochMillis,
+                resultState = resultState,
+                errorMessage = errorMessage,
+            )
+        )
+    }
 }
 
 @Singleton

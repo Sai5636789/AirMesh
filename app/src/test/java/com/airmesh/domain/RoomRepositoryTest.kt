@@ -36,7 +36,9 @@ class RoomRepositoryTest {
         db = Room.inMemoryDatabaseBuilder(context, AirMeshDatabase::class.java)
             .allowMainThreadQueries()
             .build()
-        history = RoomTransferHistoryRepository(db.transferSessionDao(), db.transferFileDao())
+        history = RoomTransferHistoryRepository(
+            db.transferSessionDao(), db.transferFileDao(), db.transferAttemptDao(),
+        )
         trusted = RoomTrustedDeviceRepository(db.trustedDeviceDao())
     }
 

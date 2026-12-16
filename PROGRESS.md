@@ -114,3 +114,66 @@ Verification (build VM, 2026-12-15):
   Robolectric tests, Paparazzi screenshots. APK/Lint not produced here.
 - Physical Wi-Fi Direct discovery, group formation and peer connection:
   pending two Android devices; never claimed from JVM results.
+
+## File transfer engine
+
+Built:
+- Consent-first negotiation over the framed protocol: validated
+  TRANSFER_OFFER, explicit receiver accept/reject, no payload byte before
+  acceptance, partial-accept support, mutual TRANSFER_COMPLETE
+  acknowledgement after receiver verification.
+- Chunked streaming engine (default 64 KiB, protocol-bounded), sequential
+  multiple files, end-to-end backpressure through a bounded inbox channel,
+  cancellation from either side, idle/offer timeouts, real progress with
+  smoothed throughput and honest ETA from a monotonic clock.
+- Sender preparation: SAF metadata via ContentResolver, streaming size +
+  SHA-256, staging for providers without a reliable size, configurable
+  maximum file size, changed-file detection.
+- Safe receiving: offer validation (metadata, digest present, storage
+  headroom) before the consent dialog, temporary app-controlled storage,
+  sanitised names, path-traversal/overwrite prevention, per-chunk offset
+  and size checks, SHA-256 verification before publishing to MediaStore
+  Downloads (`Download/AirMesh`) or app-specific storage, discard of
+  failed/cancelled/interrupted partials.
+- Transfer state machine with validated transitions (PAUSED never exposed
+  until resumption exists), Room persistence of sessions, per-file results
+  and attempts with throttled progress checkpoints; history records real
+  outcomes including declines and preparation failures.
+- UI wired to live engine state: send action with pairing gate, global
+  incoming-request consent dialog, transfer screen with live progress,
+  speed, ETA, current file and working cancel.
+- Security boundary: the session is still unauthenticated, so the
+  production coordinator refuses payload in both directions (sends
+  declined with a clear message, offers rejected) until pairing/TLS
+  lands. The engine is verified in isolated tests only.
+- A peer cancel/error mid-stream ends the session: the peer has stopped
+  reading payload, in-flight frames cannot be resynchronised, and closing
+  the connection unblocks a wedged chunk write.
+
+Verification (build VM, 2026-12-16):
+- Full Kotlin compile of all 64 repository source files (main + test)
+  plus a generated BuildConfig stub, Kotlin 2.0.21 + Compose compiler
+  plugin against the real dependency jars and android.jar API 35:
+  0 errors, 0 warnings, 568 class files. Hilt/Room annotation processing
+  is not part of this manual compile (Gradle still cannot run in this
+  VM — Java TCP is intercepted by the sandbox).
+- JVM tests run: 58 passed. All 29 previously runnable tests still pass;
+  new coverage: transfer state machine (4), progress/ETA/throttling (4),
+  SHA-256 (3), receiving store publish/unique-name/traversal/discard (4),
+  outgoing preparation incl. unknown-size staging and limits (4), engine
+  over real framed bytes on in-memory pipes — empty/small/multi-chunk/
+  multi-file verified transfer, rejection moves no payload, receiver
+  cancellation, corrupted-payload integrity failure on both sides,
+  interrupted connection cleanup, wrong-offset protocol violation, offer
+  validation (7), coordinator gate/consent/decline/history end to end (3).
+  Verification caught and fixed two real bugs: a false "file grew" error
+  after peer-cancel, and a sender wedge when the peer stops reading.
+- Attempted but blocked by sandbox TCP interception (client connect goes
+  to an interceptor; the local server accept times out): loopback
+  handshake/ping-pong, closed-port failure, and the new full loopback
+  socket transfer test (3). Written for a normal machine/CI, not claimed.
+- Written but not run (need Gradle/Android runtime): Room/DataStore
+  Robolectric tests, Paparazzi screenshots. APK/Lint not produced here.
+- Physical device-to-device transfer over Wi-Fi Direct: pending two
+  Android devices and the pairing milestone; never claimed from JVM
+  results.

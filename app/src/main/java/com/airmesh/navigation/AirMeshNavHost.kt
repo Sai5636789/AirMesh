@@ -30,6 +30,7 @@ import com.airmesh.presentation.files.FileSelectionRoute
 import com.airmesh.presentation.history.HistoryRoute
 import com.airmesh.presentation.home.HomeRoute
 import com.airmesh.presentation.settings.SettingsRoute
+import com.airmesh.presentation.transfer.IncomingOfferHost
 import com.airmesh.presentation.transfer.TransferRoute
 
 object Routes {
@@ -109,6 +110,7 @@ fun AirMeshApp(navController: NavHostController = rememberNavController()) {
                 FileSelectionRoute(
                     onBack = { navController.popBackStack() },
                     onChooseDevice = { navController.navigate(Routes.NEARBY) },
+                    onTransferStarted = { navController.navigate(Routes.transfer(it)) },
                 )
             }
             composable(Routes.TRUSTED_DEVICES) {
@@ -122,4 +124,9 @@ fun AirMeshApp(navController: NavHostController = rememberNavController()) {
             }
         }
     }
+
+    // Receiver consent is global: an incoming request can arrive on any tab.
+    IncomingOfferHost(
+        onAccepted = { transferId -> navController.navigate(Routes.transfer(transferId)) },
+    )
 }

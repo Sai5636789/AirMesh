@@ -61,6 +61,11 @@ import javax.inject.Inject
 data class FileSelectionUiState(
     val files: List<FileMetadata> = emptyList(),
     val isLoading: Boolean = false,
+    val isConnected: Boolean = false,
+    val peerName: String? = null,
+    val payloadAllowed: Boolean = false,
+    val transferError: String? = null,
+    val isTransferActive: Boolean = false,
 ) {
     val totalBytes: Long get() = files.sumOf { it.fileSize.coerceAtLeast(0L) }
     val hasUnknownSize: Boolean get() = files.any { it.fileSize < 0 }
@@ -69,6 +74,9 @@ data class FileSelectionUiState(
 @HiltViewModel
 class FileSelectionViewModel @Inject constructor(
     private val selectedFiles: SelectedFilesRepository,
+    discovery: com.airmesh.domain.repositories.DiscoveryRepository,
+    observeTransferState: com.airmesh.domain.usecases.ObserveTransferStateUseCase,
+    private val sendFiles: com.airmesh.domain.usecases.SendFilesUseCase,
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(FileSelectionUiState())
@@ -76,6 +84,34 @@ class FileSelectionViewModel @Inject constructor(
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val events: SharedFlow<String> = _events
+
+    init {
+        viewModelScope.launch {
+            discovery.state.collect { discoveryState ->
+                _state.update {
+                    it.copy(
+                        isConnected = discoveryState.isConnected,
+                        peerName = discoveryState.peerDisplayName
+                            ?: discoveryState.selectedPeer?.deviceName,
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            observeTransferState().collect { transfer ->
+                _state.update {
+                    it.copy(
+                        payloadAllowed = transfer.payloadAllowed,
+                        transferError = transfer.errorMessage,
+                        isTransferActive = transfer.isTransferActive,
+                    )
+                }
+            }
+        }
+    }
+
+    /** Starts the send; returns the transfer ID to navigate to, if started. */
+    fun send(): String? = sendFiles(_state.value.files)
 
     fun onFilesPicked(uris: List<String>) {
         if (uris.isEmpty()) return
@@ -108,6 +144,7 @@ class FileSelectionViewModel @Inject constructor(
 fun FileSelectionRoute(
     onBack: () -> Unit,
     onChooseDevice: () -> Unit,
+    onTransferStarted: (String) -> Unit = {},
     viewModel: FileSelectionViewModel = hiltViewModel(),
 ) {
     val state by viewModel.state.collectAsState()
@@ -132,6 +169,7 @@ fun FileSelectionRoute(
         onRemove = viewModel::remove,
         onClear = viewModel::clear,
         onChooseDevice = onChooseDevice,
+        onSend = { viewModel.send()?.let(onTransferStarted) },
     )
 }
 
@@ -143,6 +181,7 @@ fun FileSelectionScreen(
     onRemove: (String) -> Unit = {},
     onClear: () -> Unit = {},
     onChooseDevice: () -> Unit = {},
+    onSend: () -> Unit = {},
 ) {
     Column(
         Modifier
@@ -222,16 +261,59 @@ fun FileSelectionScreen(
 
         if (state.files.isNotEmpty()) {
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(
-                    onClick = onChooseDevice,
-                    modifier = Modifier.weight(1f).height(52.dp),
-                ) {
-                    Text("Choose a device", fontWeight = FontWeight.SemiBold)
+            when {
+                state.isConnected && state.payloadAllowed -> {
+                    Button(
+                        onClick = onSend,
+                        enabled = !state.isTransferActive,
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                    ) {
+                        Text(
+                            "Send to ${state.peerName ?: "connected device"}",
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
-                IconButton(onClick = onClear, modifier = Modifier.height(52.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Clear selection")
+                state.isConnected -> {
+                    AirMeshCard {
+                        Text(
+                            "Connected to ${state.peerName ?: "a nearby device"}, " +
+                                "but pairing is required before files can transfer.",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "Authenticated pairing arrives with the security milestone; " +
+                                "AirMesh never sends files over an unauthenticated session.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
+                else -> {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Button(
+                            onClick = onChooseDevice,
+                            modifier = Modifier.weight(1f).height(52.dp),
+                        ) {
+                            Text("Choose a device", fontWeight = FontWeight.SemiBold)
+                        }
+                        IconButton(onClick = onClear, modifier = Modifier.height(52.dp)) {
+                            Icon(Icons.Filled.Close, contentDescription = "Clear selection")
+                        }
+                    }
+                }
+            }
+            state.transferError?.let { error ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    error,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
             Spacer(Modifier.height(8.dp))
             Text(

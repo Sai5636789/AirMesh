@@ -5,6 +5,7 @@ import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
+import com.airmesh.core.model.IntegrityStatus
 import com.airmesh.core.model.TransferState
 import kotlinx.coroutines.flow.Flow
 
@@ -35,6 +36,12 @@ interface TransferSessionDao {
     @Query("UPDATE transfer_sessions SET state = :state, completedAtEpochMillis = :completedAt, errorMessage = :error WHERE transferId = :transferId")
     suspend fun updateState(transferId: String, state: TransferState, completedAt: Long?, error: String?)
 
+    @Query("UPDATE transfer_sessions SET bytesTransferred = :bytes, totalBytes = :total WHERE transferId = :transferId")
+    suspend fun updateProgress(transferId: String, bytes: Long, total: Long)
+
+    @Query("UPDATE transfer_sessions SET integrityStatus = :integrity WHERE transferId = :transferId")
+    suspend fun updateIntegrity(transferId: String, integrity: IntegrityStatus)
+
     @Query("DELETE FROM transfer_sessions")
     suspend fun deleteAll()
 
@@ -52,6 +59,18 @@ interface TransferFileDao {
 
     @Query("SELECT * FROM transfer_files WHERE transferId = :transferId ORDER BY fileName")
     suspend fun forTransfer(transferId: String): List<TransferFileEntity>
+
+    @Query(
+        "UPDATE transfer_files SET bytesTransferred = :bytes, integrityStatus = :integrity, " +
+            "savedUri = COALESCE(:savedUri, savedUri) WHERE transferId = :transferId AND fileId = :fileId"
+    )
+    suspend fun updateResult(
+        transferId: String,
+        fileId: String,
+        bytes: Long,
+        integrity: IntegrityStatus,
+        savedUri: String?,
+    )
 }
 
 @Dao
