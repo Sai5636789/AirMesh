@@ -15,6 +15,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -66,6 +68,7 @@ fun PairingDialog(
     onApprove: () -> Unit = {},
     onReject: () -> Unit = {},
 ) {
+    val haptics = LocalHapticFeedback.current
     AlertDialog(
         onDismissRequest = onReject,
         icon = {
@@ -138,7 +141,7 @@ fun PairingDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onApprove) {
+            TextButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onApprove() }) {
                 Text(if (request.identityChanged) "Re-pair and trust" else "Codes match — trust")
             }
         },

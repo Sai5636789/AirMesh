@@ -28,6 +28,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -172,7 +174,8 @@ fun TransferScreen(
                 Spacer(Modifier.height(10.dp))
                 LinearProgressIndicator(
                     progress = { progress.fraction },
-                    modifier = Modifier.fillMaxWidth().height(8.dp),
+                    modifier = Modifier.fillMaxWidth().height(8.dp)
+                        .semantics { contentDescription = "Transfer progress ${progress.percent} percent" },
                     color = AirMeshColors.Cyan,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                 )

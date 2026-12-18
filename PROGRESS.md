@@ -250,3 +250,50 @@ Verification (build VM, 2026-12-17):
 - Physical two-device pairing and transfer over Wi-Fi Direct: pending two
   Android devices; never claimed from JVM results. No end-to-end security
   claim until that verification happens.
+
+## Polish, benchmarking and release readiness
+
+Built:
+- Functionality audit: no dead buttons, TODOs, fake devices/progress or
+  placeholder states found; icon buttons already carry content
+  descriptions, decorative icons sit beside text labels. Added transfer
+  progress semantics for screen readers and haptic confirmation on
+  pairing approval and incoming-offer acceptance.
+- Benchmark harness (`TransferBenchmark`, test sources): real engine,
+  protocol, streaming I/O and SHA-256 over in-memory pipes, deterministic
+  streamed source files, decimal MB/s, warm-up run, CSV output. Matrix
+  1/10/50/100 MB x 16/64/256 KiB chunks (1 MiB exceeds the protocol's
+  256 KiB bounded-frame cap by design). Results and research evaluation
+  in docs/benchmarking.md.
+- Documentation completed: architecture, database, background-execution,
+  benchmarking, testing (incl. 20-step physical-device checklist,
+  pending) and troubleshooting docs added; security audit checklist
+  appended to docs/security.md; README updated with actual results.
+- CI workflow (tests, Lint, debug APK + artifact upload) is ready in
+  `.github/workflows/ci.yml` for manual addition; physical Wi-Fi Direct
+  tests are deliberately not in CI.
+
+Verification (build VM, 2026-12-18):
+- Full Kotlin compile of all 77 repository source files (main + test)
+  plus a generated BuildConfig stub, Kotlin 2.0.21 + Compose compiler
+  plugin against the real dependency jars and android.jar API 35:
+  0 errors, 0 warnings, 647 class files.
+- JVM tests run: 72 passed (70 previous + benchmark throughput math and
+  a small verified benchmark transfer).
+- Benchmarks actually run (in-memory pipes, host JVM, single trial per
+  cell, all 12 transfers SHA-256 verified): 100 MB in 1778 ms at
+  16 KiB chunks (56.2 MB/s), 373 ms at 64 KiB (268.1 MB/s), 355 ms at
+  256 KiB (281.7 MB/s); SHA-256 prep/re-check ~125 ms per 100 MB.
+  These measure engine/protocol/host-disk cost only — not Wi-Fi Direct,
+  socket, TLS or device throughput. Full table in docs/benchmarking.md.
+- APK: `./gradlew assembleDebug` attempted and still blocked in this VM
+  (Gradle daemon Java TCP interception); no APK produced here. Build on
+  a normal machine or via CI; install with
+  `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
+- Attempted but blocked by sandbox TCP interception: loopback socket
+  tests (4). Written for a normal machine/CI, not claimed.
+- Written but not run (need Gradle/Android runtime): Room/DataStore
+  Robolectric tests, Paparazzi screenshots, Lint.
+- Physical two-device discovery/pairing/transfer/background behaviour:
+  pending two Android devices (checklist in docs/testing.md); never
+  claimed from JVM results. No end-to-end security claim until then.
