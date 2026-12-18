@@ -4,7 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import com.airmesh.core.common.DispatcherProvider
 import com.airmesh.core.database.AirMeshDatabase
-import com.airmesh.core.network.DirectTcpPeerTransport
+import com.airmesh.core.network.SecurePeerTransport
+import com.airmesh.core.security.DeviceIdentityProvider
 import com.airmesh.core.network.PeerTransport
 import com.airmesh.core.transfer.FileTransferEngine
 import com.airmesh.core.transfer.IncomingFileStore
@@ -17,7 +18,10 @@ import com.airmesh.data.repositories.RoomTrustedDeviceRepository
 import com.airmesh.data.repositories.SafSelectedFilesRepository
 import com.airmesh.data.transfer.AndroidIncomingFileStore
 import com.airmesh.data.transfer.SafOutgoingPreparer
+import com.airmesh.data.security.AndroidDeviceIdentity
 import com.airmesh.data.transfer.TransferCoordinator
+import com.airmesh.services.AndroidTransferServiceLauncher
+import com.airmesh.services.TransferServiceLauncher
 import com.airmesh.domain.repositories.DiscoveryRepository
 import com.airmesh.domain.repositories.SelectedFilesRepository
 import com.airmesh.domain.repositories.SettingsRepository
@@ -68,7 +72,13 @@ abstract class RepositoryModule {
     @Binds abstract fun trustedDevices(impl: RoomTrustedDeviceRepository): TrustedDeviceRepository
     @Binds abstract fun settings(impl: DataStoreSettingsRepository): SettingsRepository
     @Binds abstract fun discovery(impl: WifiDirectDiscoveryRepository): DiscoveryRepository
-    @Binds abstract fun peerTransport(impl: DirectTcpPeerTransport): PeerTransport
+    // Production transport is mutually-authenticated TLS. The plain TCP
+    // transport exists only for isolated tests and is never bound here.
+    @Binds abstract fun peerTransport(impl: SecurePeerTransport): PeerTransport
+    @Binds abstract fun deviceIdentity(impl: AndroidDeviceIdentity): DeviceIdentityProvider
+    @Binds abstract fun transferServiceLauncher(
+        impl: AndroidTransferServiceLauncher,
+    ): TransferServiceLauncher
     @Binds abstract fun selectedFiles(impl: SafSelectedFilesRepository): SelectedFilesRepository
     @Binds abstract fun incomingFileStore(impl: AndroidIncomingFileStore): IncomingFileStore
     @Binds abstract fun outgoingPreparer(impl: SafOutgoingPreparer): OutgoingPreparer

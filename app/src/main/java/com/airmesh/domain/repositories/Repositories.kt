@@ -37,10 +37,18 @@ interface TransferHistoryRepository {
         errorMessage: String?,
     )
     suspend fun clearHistory()
+
+    /**
+     * Marks sessions left non-terminal by process death as failed.
+     * Resumption is not supported: interrupted transfers restart from the
+     * beginning, and history must not claim they are still running.
+     */
+    suspend fun failStaleActiveSessions()
 }
 
 interface TrustedDeviceRepository {
     fun observeTrustedDevices(): Flow<List<TrustedDevice>>
+    suspend fun trustedDevices(): List<TrustedDevice>
     suspend fun findByFingerprint(fingerprint: String): TrustedDevice?
     suspend fun trust(device: TrustedDevice)
     suspend fun removeTrust(fingerprint: String)
@@ -75,7 +83,11 @@ data class DiscoveryUiState(
     val sessionId: String? = null,
     val isGroupOwner: Boolean = false,
     val groupOwnerAddress: String? = null,
+    /** True while connected over TLS but not yet pairing-approved. */
     val pairingRequired: Boolean = false,
+    /** True only when the peer identity is pinned or pairing-approved. */
+    val authenticated: Boolean = false,
+    val pairingRequest: PairingRequest? = null,
 ) {
     val isBusyConnecting: Boolean
         get() = connectionState in setOf(
@@ -91,12 +103,32 @@ data class DiscoveryUiState(
 /** Nearby-device discovery and connection. Implementations must report only
  * devices and connection states the platform/transport actually produced —
  * never fabricated peers or progress. */
+/**
+ * A peer identity awaiting explicit user verification. [pairingCode] is
+ * derived from both devices' public keys and must match the code shown on
+ * the other device before approval. [identityChanged] means the peer claims
+ * a trusted device's name with a different key; approving re-pairs and
+ * replaces the old trust record.
+ */
+data class PairingRequest(
+    val peerName: String,
+    val fingerprint: String,
+    val pairingCode: String,
+    val identityChanged: Boolean = false,
+)
+
 interface DiscoveryRepository {
     val state: StateFlow<DiscoveryUiState>
     fun startDiscovery()
     fun stopDiscovery()
     fun connect(device: Device)
     fun disconnect()
+
+    /** Trust the pending peer identity after the user verified the code. */
+    fun approvePairing()
+
+    /** Refuse the pending peer identity and end the session. */
+    fun rejectPairing()
 }
 
 /** Metadata for files the user picked through the Storage Access Framework. */
@@ -121,8 +153,8 @@ data class TransferUiState(
     val currentFileName: String? = null,
     val incomingOffer: IncomingOffer? = null,
     val errorMessage: String? = null,
-    /** True only over an authenticated (paired/TLS) session. Until pairing
-     * lands this is always false and payload transfer is refused honestly. */
+    /** True only over an authenticated session: mutually-authenticated TLS
+     * plus a pinned fingerprint or explicit pairing approval. */
     val payloadAllowed: Boolean = false,
     val peerName: String? = null,
 ) {

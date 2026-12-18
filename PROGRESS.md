@@ -177,3 +177,76 @@ Verification (build VM, 2026-12-16):
 - Physical device-to-device transfer over Wi-Fi Direct: pending two
   Android devices and the pairing milestone; never claimed from JVM
   results.
+
+## Security, background transfers and recovery
+
+Built:
+- Android Keystore device identity: EC P-256 key pair generated in the
+  Keystore with a self-signed certificate; private key non-exportable,
+  never in DataStore/Room/logs. Public identity is the SHA-256 fingerprint
+  of the encoded public key; names/MAC/Wi-Fi Direct IDs are never
+  identities.
+- Mutually-authenticated TLS production transport (`SecurePeerTransport`):
+  both sides present device certificates, group owner requires client
+  auth, TLS 1.3 preferred with TLS 1.2 floor, no plaintext mode or
+  downgrade. The plain TCP transport remains test-only and is never bound
+  in production DI. `PinnedTrustManager` validates the single self-signed
+  leaf, captures its fingerprint, and aborts on pin mismatch — no
+  trust-all, no disabled verification.
+- Authenticated pairing: after TLS + HELLO, the presented fingerprint is
+  evaluated against Room-pinned trust. Trusted peers authenticate
+  immediately (last-connected refreshed). Unknown identities get a global
+  pairing dialog with a short authentication string derived from both
+  public keys (bound to the session identities; a substituted key yields
+  different codes) plus the full fingerprint; payload stays refused until
+  explicit approval pins the fingerprint. A trusted name with a changed
+  key warns explicitly and re-pairing replaces the old record only on
+  approval. QR payload encode/strict-parse is defined for out-of-band
+  fingerprint verification; camera scanning UI is not in this milestone.
+- Trusted devices persist in Room; list/remove (revokes trust) in
+  Settings, re-pair via the pairing dialog.
+- Payload gate wired end to end: the coordinator allows payload only over
+  an authenticated session (TLS + pinned/approved identity) and still
+  requires explicit receiver acceptance per offer. Duplicate transfer IDs
+  in a session are rejected. Existing hardening (bounded frames, metadata
+  validation, traversal/overwrite prevention, storage checks, offset
+  checks, SHA-256 before publish) is unchanged.
+- Foreground service (`dataSync`, started only from send/accept user
+  actions): background continuation, persistent notification with real
+  progress (percent, bytes, speed), Cancel action on the same path as the
+  in-app button, completion/error notification, self-stop at terminal
+  state. The engine lives in the app-scoped coordinator, independent of
+  the Compose screen.
+- WorkManager deferred maintenance only: daily cleanup of abandoned
+  receiving-staging files older than 24 hours, never following symlinks
+  out of the staging root. Never used to run transfers.
+- Recovery: resumption is not supported. Interrupted transfers discard
+  partials, history records the failure, sessions left non-terminal by
+  process death are marked failed on next launch, and the user restarts
+  from the beginning. No pause/resume is claimed. See docs/security.md.
+
+Verification (build VM, 2026-12-17):
+- Full Kotlin compile of all 75 repository source files (main + test)
+  plus a generated BuildConfig stub, Kotlin 2.0.21 + Compose compiler
+  plugin against the real dependency jars and android.jar API 35:
+  0 errors, 0 warnings, 637 class files. Hilt/Room annotation processing
+  is not part of this manual compile (Gradle still cannot run in this
+  VM — Java TCP is intercepted by the sandbox).
+- JVM tests run: 70 passed. All 58 previously runnable tests still pass;
+  new coverage: fingerprint stability/format, pairing-code symmetry and
+  middleman-substitution mismatch, self-pairing refusal, QR payload
+  round-trip + malformed rejection, trust evaluation incl. changed
+  identity (6), real mutual-TLS handshake with data over in-memory
+  SSLEngine buffers using the production TLS factory, pin-mismatch abort,
+  first-contact identity capture with matching pairing codes, malformed
+  chain rejection, TLS protocol floor (5), staging cleanup incl.
+  empty-directory pruning and missing root (2).
+- Attempted but blocked by sandbox TCP interception: loopback handshake/
+  ping-pong, closed-port failure, full loopback socket transfer, and the
+  new loopback mutual-TLS socket test (4). Written for a normal
+  machine/CI, not claimed.
+- Written but not run (need Gradle/Android runtime): Room/DataStore
+  Robolectric tests, Paparazzi screenshots. APK/Lint not produced here.
+- Physical two-device pairing and transfer over Wi-Fi Direct: pending two
+  Android devices; never claimed from JVM results. No end-to-end security
+  claim until that verification happens.

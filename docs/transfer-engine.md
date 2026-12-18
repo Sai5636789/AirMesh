@@ -7,14 +7,12 @@ success it did not observe.
 
 ## Security boundary (read first)
 
-The current handshake is unauthenticated — authenticated pairing and TLS
-are the next milestone. Until then the production coordinator refuses to
-run the engine over a live session: outgoing sends are declined with a
-clear message and incoming offers are rejected. The engine is fully built
-and verified in isolated tests; when pairing lands, the handshake stops
-reporting `pairingRequired` for trusted peers and the same code path opens
-without engine changes. AirMesh never sends file payload over an
-unauthenticated session.
+The engine runs only over an authenticated session: mutually-authenticated
+TLS plus a pinned fingerprint or explicit pairing approval (see
+`security.md`). Until pairing is approved the coordinator declines outgoing
+sends with a clear message and rejects incoming offers. Receiver consent
+is still required per transfer. AirMesh never sends file payload over an
+unauthenticated or plaintext session.
 
 ## Flow
 

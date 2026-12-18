@@ -19,11 +19,10 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Framed-protocol connection over any byte streams. The TCP transport has
- * its own socket implementation; this stream variant serves in-memory pipe
- * tests (real codec bytes, no sockets) and will wrap TLS streams when
- * authenticated pairing lands. Cancellation closes the streams, which is
- * what unblocks a pending read or write.
+ * Framed-protocol connection over any byte streams. The plain TCP transport
+ * has its own socket implementation for isolated tests; production wraps
+ * mutually-authenticated TLS streams (see SecurePeerTransport). Cancellation
+ * closes the streams, which is what unblocks a pending read or write.
  */
 class StreamPeerConnection(
     input: InputStream,
@@ -32,6 +31,9 @@ class StreamPeerConnection(
     private val dispatchers: DispatcherProvider = DispatcherProvider(),
     bufferSize: Int = 64 * 1024,
     override val remoteAddress: String? = null,
+    override val peerFingerprint: String? = null,
+    override val peerPublicKeyEncoded: ByteArray? = null,
+    private val onClose: () -> Unit = {},
 ) : PeerConnection {
 
     private val closed = AtomicBoolean(false)
@@ -86,6 +88,7 @@ class StreamPeerConnection(
         if (closed.compareAndSet(false, true)) {
             runCatching { input.close() }
             runCatching { output.close() }
+            runCatching { onClose() }
         }
     }
 

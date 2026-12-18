@@ -90,9 +90,8 @@ class NearbyViewModel @Inject constructor(
         discovery.state,
         trustedDevices.observeTrustedDevices(),
     ) { discoveryState, trusted ->
-        // Trusted marking by display name is display-only here; cryptographic
-        // identity binding arrives with authenticated pairing. A peer is
-        // never treated as trusted for security decisions by name alone.
+        // Trusted marking by display name is display-only here. Security
+        // decisions use the TLS-presented fingerprint, never the name.
         val trustedNames = trusted.map { it.displayName }.toSet()
         discoveryState.copy(
             peers = discoveryState.peers.map { it.copy(isTrusted = it.deviceName in trustedNames) }
@@ -237,8 +236,8 @@ fun NearbyScreen(
                         Text(
                             when {
                                 connected && state.pairingRequired ->
-                                    "Protocol session established. Authenticated pairing is required before files can transfer."
-                                connected -> "Connected over Wi-Fi Direct."
+                                    "Encrypted session established. Verify the pairing code to trust this device before files can transfer."
+                                connected -> "Connected securely over Wi-Fi Direct."
                                 state.isGroupOwner -> "This device is the group owner."
                                 else -> "Wi-Fi Direct connection in progress."
                             },

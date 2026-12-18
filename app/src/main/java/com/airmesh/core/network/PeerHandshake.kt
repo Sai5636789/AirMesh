@@ -14,11 +14,12 @@ data class PeerHelloInfo(
 /**
  * Protocol negotiation over an established connection.
  *
- * The connecting side sends HELLO; the listening side answers HELLO_ACK and,
- * while authenticated pairing is not yet available, PAIRING_REQUIRED. A
- * completed handshake therefore means "protocol session established", never
- * "authenticated peer": no file payload may move until pairing/TLS and
- * explicit receiver consent exist.
+ * The connecting side sends HELLO; the listening side answers HELLO_ACK.
+ * This runs inside the mutually-authenticated TLS session, but a completed
+ * handshake alone still does not mean "trusted peer": the session layer
+ * evaluates the TLS-presented fingerprint against pinned trust (or explicit
+ * pairing approval) before any file payload may move, and receiver consent
+ * is still required per transfer.
  */
 object PeerHandshake {
 
@@ -27,6 +28,8 @@ object PeerHandshake {
         "framed-messages",
         "chunked-transfer",
         "sha256-integrity",
+        "tls-mutual-auth",
+        "pairing-sas",
     )
 
     suspend fun asClient(
@@ -68,7 +71,7 @@ object PeerHandshake {
     suspend fun asServer(
         connection: PeerConnection,
         localDisplayName: String,
-        pairingRequired: Boolean = true,
+        pairingRequired: Boolean = false,
         timeoutMillis: Long = 10_000,
     ): PeerHelloInfo {
         val hello = receiveWithin(connection, timeoutMillis, "HELLO")

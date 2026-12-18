@@ -283,8 +283,8 @@ fun FileSelectionScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "Authenticated pairing arrives with the security milestone; " +
-                                "AirMesh never sends files over an unauthenticated session.",
+                            "Verify the pairing code with the other device and trust it; " +
+                                "AirMesh never sends files to an unverified identity.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

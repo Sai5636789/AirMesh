@@ -35,6 +35,17 @@ interface PeerConnection : Closeable {
     val remoteAddress: String?
     val isClosed: Boolean
 
+    /**
+     * Fingerprint of the peer identity authenticated by the transport
+     * (TLS client/server certificate), or null when the transport carries
+     * no identity (in-memory test pipes). Payload transfer requires a
+     * non-null fingerprint that is trusted or pairing-approved.
+     */
+    val peerFingerprint: String? get() = null
+
+    /** Encoded peer public key, when the transport authenticated one. */
+    val peerPublicKeyEncoded: ByteArray? get() = null
+
     suspend fun send(message: ProtocolMessage)
 
     /** Next message, or null when the peer closed cleanly at a frame boundary. */

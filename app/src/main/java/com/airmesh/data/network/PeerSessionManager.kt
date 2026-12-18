@@ -2,6 +2,13 @@ package com.airmesh.data.network
 
 import com.airmesh.core.common.DispatcherProvider
 import com.airmesh.core.model.ConnectionState
+import com.airmesh.core.model.TrustedDevice
+import com.airmesh.core.security.DeviceIdentityProvider
+import com.airmesh.core.security.PairingCode
+import com.airmesh.core.security.TrustEvaluation
+import com.airmesh.core.security.TrustEvaluator
+import com.airmesh.domain.repositories.PairingRequest
+import com.airmesh.domain.repositories.TrustedDeviceRepository
 import com.airmesh.core.network.PeerConnection
 import com.airmesh.core.network.PeerHandshake
 import com.airmesh.core.network.PeerHelloInfo
@@ -34,24 +41,42 @@ import kotlinx.coroutines.withTimeout
  *
  * Transfer-scoped messages are delegated to [transferHandler] (the transfer
  * coordinator), which enforces receiver consent and the authenticated-
- * session gate: until pairing/TLS lands, a connected session is explicitly
- * unauthenticated and the coordinator refuses payload in both directions.
+ * session gate. The transport is mutually-authenticated TLS; after the
+ * protocol handshake the presented fingerprint is evaluated against pinned
+ * trust. Trusted peers are authenticated immediately. Unknown or changed
+ * identities surface a [PairingRequest] and payload stays refused until the
+ * user verifies the pairing code and approves, which pins the fingerprint.
  */
 @Singleton
 class PeerSessionManager @Inject constructor(
     private val transport: PeerTransport,
+    private val trustedDevices: TrustedDeviceRepository,
+    private val identity: DeviceIdentityProvider,
     private val dispatchers: DispatcherProvider,
 ) {
     interface Listener {
         fun onState(generation: Long, state: ConnectionState, detail: String? = null)
-        fun onConnected(generation: Long, sessionId: UUID, peer: PeerHelloInfo)
+        fun onConnected(
+            generation: Long,
+            sessionId: UUID,
+            peer: PeerHelloInfo,
+            authenticated: Boolean,
+            pairingRequest: PairingRequest?,
+        )
+        fun onAuthenticated(generation: Long)
         fun onDisconnected(generation: Long, reason: String?)
         fun onFailed(generation: Long, message: String)
     }
 
     /** Receives the live connection and every transfer-scoped frame. */
     interface TransferHandler {
-        fun onSessionReady(connection: PeerConnection, peer: PeerHelloInfo)
+        fun onSessionReady(
+            connection: PeerConnection,
+            peer: PeerHelloInfo,
+            authenticated: Boolean,
+            peerFingerprint: String?,
+        )
+        fun onAuthenticationChanged(authenticated: Boolean)
         fun onSessionEnded()
         /** Returns true when the message was consumed by the transfer layer. */
         suspend fun onTransferMessage(message: ProtocolMessage): Boolean
@@ -66,6 +91,15 @@ class PeerSessionManager @Inject constructor(
     @Volatile private var connection: PeerConnection? = null
     @Volatile private var server: PeerServer? = null
     @Volatile private var activeGeneration: Long = -1L
+    @Volatile private var pendingPairing: PendingPairing? = null
+
+    private data class PendingPairing(
+        val generation: Long,
+        val fingerprint: String,
+        val displayName: String,
+        val replacedFingerprint: String?,
+        val listener: Listener,
+    )
 
     val isActive: Boolean get() = job?.isActive == true || connection?.isClosed == false
 
@@ -101,7 +135,47 @@ class PeerSessionManager @Inject constructor(
         }
     }
 
+    /**
+     * Pins the pending peer identity after the user verified the pairing
+     * code on both devices. A changed identity replaces the old trust
+     * record for that device name.
+     */
+    fun approvePairing() {
+        val pending = pendingPairing ?: return
+        pendingPairing = null
+        scope.launch {
+            val now = System.currentTimeMillis()
+            pending.replacedFingerprint?.let { trustedDevices.removeTrust(it) }
+            trustedDevices.trust(
+                TrustedDevice(
+                    fingerprint = pending.fingerprint,
+                    displayName = pending.displayName,
+                    pairedAtEpochMillis = now,
+                    lastConnectedAtEpochMillis = now,
+                )
+            )
+            if (activeGeneration == pending.generation) {
+                transferHandler?.onAuthenticationChanged(true)
+                pending.listener.onAuthenticated(pending.generation)
+            }
+        }
+    }
+
+    /** Refuses the pending identity; the session ends without trust. */
+    fun rejectPairing() {
+        val pending = pendingPairing ?: return
+        pendingPairing = null
+        if (activeGeneration == pending.generation) {
+            pending.listener.onDisconnected(
+                pending.generation,
+                "Pairing was declined; the device was not trusted.",
+            )
+        }
+        stop()
+    }
+
     fun stop() {
+        pendingPairing = null
         activeGeneration = -1L
         job?.cancel()
         job = null
@@ -178,14 +252,66 @@ class PeerSessionManager @Inject constructor(
     ) {
         listener.onState(generation, ConnectionState.AUTHENTICATING)
         val peer = if (asServer) {
-            PeerHandshake.asServer(peerConnection, localDisplayName, pairingRequired = true)
+            PeerHandshake.asServer(peerConnection, localDisplayName)
         } else {
             PeerHandshake.asClient(peerConnection, localDisplayName)
         }
         if (activeGeneration != generation) return
-        listener.onConnected(generation, peerConnection.sessionId, peer)
-        transferHandler?.onSessionReady(peerConnection, peer)
+        val fingerprint = peerConnection.peerFingerprint
+            ?: throw TransportException(
+                "The peer session carries no authenticated identity; refusing it."
+            )
+        val trusted = trustedDevices.trustedDevices()
+        var pairingRequest: PairingRequest? = null
+        val authenticated = when (val evaluation =
+            TrustEvaluator.evaluate(fingerprint, peer.displayName, trusted)) {
+            is TrustEvaluation.Trusted -> {
+                trustedDevices.trust(
+                    evaluation.device.copy(
+                        displayName = peer.displayName.ifBlank { evaluation.device.displayName },
+                        lastConnectedAtEpochMillis = System.currentTimeMillis(),
+                    )
+                )
+                true
+            }
+            TrustEvaluation.Unknown -> {
+                pairingRequest = buildPairingRequest(peerConnection, peer, fingerprint, false)
+                pendingPairing = PendingPairing(
+                    generation, fingerprint, peer.displayName, null, listener,
+                )
+                false
+            }
+            is TrustEvaluation.IdentityChanged -> {
+                pairingRequest = buildPairingRequest(peerConnection, peer, fingerprint, true)
+                pendingPairing = PendingPairing(
+                    generation, fingerprint, peer.displayName,
+                    evaluation.existing.fingerprint, listener,
+                )
+                false
+            }
+        }
+        if (activeGeneration != generation) return
+        listener.onConnected(
+            generation, peerConnection.sessionId, peer, authenticated, pairingRequest,
+        )
+        transferHandler?.onSessionReady(peerConnection, peer, authenticated, fingerprint)
         runMessageLoop(generation, peerConnection, listener)
+    }
+
+    private fun buildPairingRequest(
+        peerConnection: PeerConnection,
+        peer: PeerHelloInfo,
+        fingerprint: String,
+        identityChanged: Boolean,
+    ): PairingRequest {
+        val peerKey = peerConnection.peerPublicKeyEncoded
+            ?: throw TransportException("Peer public key unavailable for pairing")
+        return PairingRequest(
+            peerName = peer.displayName,
+            fingerprint = fingerprint,
+            pairingCode = PairingCode.derive(identity.publicKeyEncoded(), peerKey),
+            identityChanged = identityChanged,
+        )
     }
 
     private suspend fun runMessageLoop(
@@ -236,7 +362,7 @@ class PeerSessionManager @Inject constructor(
                                     ProtocolMessage.TransferReject(
                                         sessionId = peerConnection.sessionId,
                                         transferId = message.transferId,
-                                        reason = "Authenticated pairing is required " +
+                                        reason = "Pairing approval is required " +
                                             "before files can transfer.",
                                     )
                                 )

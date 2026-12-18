@@ -30,6 +30,7 @@ import com.airmesh.presentation.files.FileSelectionRoute
 import com.airmesh.presentation.history.HistoryRoute
 import com.airmesh.presentation.home.HomeRoute
 import com.airmesh.presentation.settings.SettingsRoute
+import com.airmesh.presentation.pairing.PairingHost
 import com.airmesh.presentation.transfer.IncomingOfferHost
 import com.airmesh.presentation.transfer.TransferRoute
 
@@ -124,6 +125,9 @@ fun AirMeshApp(navController: NavHostController = rememberNavController()) {
             }
         }
     }
+
+    // Pairing approval is global: a peer can connect on any tab.
+    PairingHost()
 
     // Receiver consent is global: an incoming request can arrive on any tab.
     IncomingOfferHost(

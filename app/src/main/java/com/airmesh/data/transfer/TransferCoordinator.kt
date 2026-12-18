@@ -20,6 +20,7 @@ import com.airmesh.domain.repositories.IncomingOffer
 import com.airmesh.domain.repositories.TransferController
 import com.airmesh.domain.repositories.TransferHistoryRepository
 import com.airmesh.domain.repositories.TransferUiState
+import com.airmesh.services.TransferServiceLauncher
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -40,13 +41,12 @@ import kotlinx.coroutines.sync.withLock
  * Drives [FileTransferEngine] over the live peer session and persists real
  * outcomes to history.
  *
- * Security gate: payload moves only over an authenticated session. The
- * current handshake reports pairing as required, so [TransferUiState]
- * .payloadAllowed stays false, outgoing sends are refused with a clear
- * message, and incoming offers are rejected — the full engine is wired and
- * tested, but production never sends files over the unauthenticated session.
- * When pairing/TLS lands, the handshake stops requiring pairing for trusted
- * peers and this gate opens without engine changes.
+ * Security gate: payload moves only over an authenticated session —
+ * mutually-authenticated TLS whose presented fingerprint is pinned as
+ * trusted or explicitly pairing-approved by the user. Until then
+ * [TransferUiState.payloadAllowed] stays false, outgoing sends are refused
+ * with a clear message, and incoming offers are rejected. There is no
+ * plaintext or unauthenticated fallback.
  *
  * Receiver consent is explicit: an incoming offer is surfaced to the UI and
  * no payload is accepted until the user accepts; payload frames arriving
@@ -59,6 +59,7 @@ class TransferCoordinator @Inject constructor(
     private val preparer: OutgoingPreparer,
     private val store: IncomingFileStore,
     private val engine: FileTransferEngine,
+    private val serviceLauncher: TransferServiceLauncher,
     private val dispatchers: DispatcherProvider,
 ) : TransferController, PeerSessionManager.TransferHandler {
 
@@ -72,6 +73,10 @@ class TransferCoordinator @Inject constructor(
     @Volatile private var activeJob: Job? = null
     @Volatile private var activeTransferId: UUID? = null
     @Volatile private var pendingOffer: ProtocolMessage.TransferOffer? = null
+    @Volatile private var peerFingerprint: String? = null
+
+    /** Transfer IDs already seen this session; duplicates are rejected. */
+    private val seenTransferIds = mutableSetOf<UUID>()
 
     private val _state = MutableStateFlow(TransferUiState())
     override val state: StateFlow<TransferUiState> = _state.asStateFlow()
@@ -82,22 +87,34 @@ class TransferCoordinator @Inject constructor(
 
     // PeerSessionManager.TransferHandler
 
-    override fun onSessionReady(connection: PeerConnection, peer: PeerHelloInfo) {
+    override fun onSessionReady(
+        connection: PeerConnection,
+        peer: PeerHelloInfo,
+        authenticated: Boolean,
+        peerFingerprint: String?,
+    ) {
         this.connection = connection
         peerName = peer.displayName
+        this.peerFingerprint = peerFingerprint
+        synchronized(seenTransferIds) { seenTransferIds.clear() }
         inbox = Channel(INBOX_CAPACITY)
         _state.update {
             it.copy(
-                payloadAllowed = !peer.pairingRequired,
+                payloadAllowed = authenticated,
                 peerName = peer.displayName,
                 errorMessage = null,
             )
         }
     }
 
+    override fun onAuthenticationChanged(authenticated: Boolean) {
+        _state.update { it.copy(payloadAllowed = authenticated) }
+    }
+
     override fun onSessionEnded() {
         connection = null
         peerName = null
+        peerFingerprint = null
         inbox?.close()
         inbox = null
         val pending = pendingOffer
@@ -153,7 +170,22 @@ class TransferCoordinator @Inject constructor(
                     ProtocolMessage.TransferReject(
                         sessionId = conn.sessionId,
                         transferId = offer.transferId,
-                        reason = "Authenticated pairing is required before files can transfer.",
+                        reason = "Pairing approval is required before files can transfer.",
+                    )
+                )
+            }
+            return
+        }
+        val duplicate = synchronized(seenTransferIds) {
+            !seenTransferIds.add(offer.transferId)
+        }
+        if (duplicate) {
+            runCatching {
+                conn.send(
+                    ProtocolMessage.TransferReject(
+                        sessionId = conn.sessionId,
+                        transferId = offer.transferId,
+                        reason = "Duplicate transfer ID.",
                     )
                 )
             }
@@ -218,8 +250,8 @@ class TransferCoordinator @Inject constructor(
         if (!_state.value.payloadAllowed) {
             _state.update {
                 it.copy(
-                    errorMessage = "Authenticated pairing is required before files can " +
-                        "transfer. Pairing arrives with the security milestone."
+                    errorMessage = "Pairing approval is required before files can " +
+                        "transfer. Verify the pairing code with the other device."
                 )
             }
             return null
@@ -244,6 +276,7 @@ class TransferCoordinator @Inject constructor(
                 errorMessage = null,
             )
         }
+        serviceLauncher.onTransferActive()
         activeJob = scope.launch {
             val startedAt = System.currentTimeMillis()
             var prepared: List<com.airmesh.core.transfer.PreparedOutgoingFile> = emptyList()
@@ -298,6 +331,7 @@ class TransferCoordinator @Inject constructor(
                 errorMessage = null,
             )
         }
+        serviceLauncher.onTransferActive()
         activeJob = scope.launch {
             val startedAt = System.currentTimeMillis()
             try {
@@ -427,6 +461,7 @@ class TransferCoordinator @Inject constructor(
                     transferId = transferId.toString(),
                     direction = direction,
                     peerName = peerName ?: "Nearby device",
+                    peerFingerprint = peerFingerprint,
                     state = state,
                     files = files,
                     bytesTransferred = 0,
@@ -481,6 +516,8 @@ class TransferCoordinator @Inject constructor(
         if (activeTransferId == transferId) {
             activeTransferId = null
             activeJob = null
+            // The foreground service observes the terminal state, posts the
+            // outcome notification and stops itself.
         }
     }
 
