@@ -18,6 +18,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -70,6 +72,7 @@ fun IncomingOfferDialog(
     onAccept: () -> Unit,
     onReject: () -> Unit,
 ) {
+    val haptics = LocalHapticFeedback.current
     AlertDialog(
         onDismissRequest = onReject,
         icon = { Icon(Icons.Filled.Download, contentDescription = null) },
@@ -118,7 +121,7 @@ fun IncomingOfferDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onAccept) { Text("Accept") }
+            TextButton(onClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onAccept() }) { Text("Accept") }
         },
         dismissButton = {
             TextButton(onClick = onReject) { Text("Reject") }

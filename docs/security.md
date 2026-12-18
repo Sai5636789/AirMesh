@@ -127,3 +127,26 @@ changed identity replaces the old record only after explicit approval.
 - Physical two-device pairing/transfer over Wi-Fi Direct is **not yet
   verified** and is never claimed from JVM results. No end-to-end security
   claim is made until that verification happens.
+
+## Security audit checklist
+
+Checked against the codebase (grep + tests), not a professional audit:
+
+- [x] No hardcoded keys or secrets; identity generated in Keystore.
+- [x] No trust-all TrustManager; only `PinnedTrustManager`, mismatch aborts.
+- [x] No plaintext production path or silent downgrade; plain TCP is
+      test-only and never bound in production DI.
+- [x] Authenticated pairing before payload; changed identities warn and
+      require explicit re-pair; trust revocation removes the pin.
+- [x] Explicit receiver acceptance per offer; no payload before consent.
+- [x] Bounded frames validated before allocation; metadata, offsets,
+      sizes and digests validated; duplicate transfer IDs rejected.
+- [x] Sanitised file names, traversal/overwrite prevention, storage
+      headroom checks, staging in app-controlled storage, publish only
+      after SHA-256 verification, received files never auto-executed.
+- [x] No credentials or key material in logs (no production logging of
+      peer data); SecureRandom for crypto randomness; no custom crypto.
+- [ ] Physical two-device verification of pairing/encryption: pending.
+- [ ] QR camera scanning UI: not implemented (payload format defined;
+      key-bound code comparison is the shipped verification).
+- [ ] Resumption after interruption: not supported; restart only.
