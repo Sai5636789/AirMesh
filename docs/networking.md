@@ -39,16 +39,19 @@ transitions are rejected rather than displayed.
    whether the group formed, whether this device is the owner, and the
    owner address.
 4. Owner listens on TCP port 8988; the other device connects to the owner.
-5. HELLO / HELLO_ACK / PAIRING_REQUIRED handshake (see `protocol.md`).
+5. Mutually-authenticated TLS handshake (both device certificates), then
+   HELLO / HELLO_ACK protocol negotiation inside it (see `protocol.md`
+   and `security.md`).
 6. Keepalive PING/PONG; disconnect closes the socket, cancels the session,
    cancels any pending connect, and removes the group.
 
 ## Security status
 
-The handshake negotiates protocol version and capabilities only. It is
-**unauthenticated** until authenticated pairing and TLS land in the security
-milestone: the UI says "pairing required before transfer", incoming transfer
-offers are rejected, and no file payload moves over this session yet.
+Production connections are mutually-authenticated TLS (TLS 1.3 preferred,
+1.2 floor, no plaintext fallback). The presented fingerprint is evaluated
+against pinned trust: trusted peers are authenticated immediately, unknown
+or changed identities require explicit pairing approval with a
+key-bound verification code before any payload moves. See `security.md`.
 
 ## Verification status
 

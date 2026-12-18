@@ -11,17 +11,17 @@ portfolio project in native Android, mobile networking and applied security.
 
 ## Status
 
-Foundation, networking and transfer-engine milestones complete:
+Foundation, networking, transfer-engine and security milestones complete:
 architecture, persistence, settings, design system, all primary screens,
 real Wi-Fi Direct discovery and connection/group formation, a versioned
-framed binary protocol, TCP transport with timeouts and cancellation,
-version-aware permissions, and a chunked streaming transfer engine with
-consent-first negotiation, SHA-256 verification, safe receiving storage
-and real progress. Authenticated pairing/TLS and the foreground service
-are the next milestones — see PROGRESS.md for exactly what is built and
-verified, and what is not yet. The current handshake is unauthenticated,
-so the production app refuses file payload in both directions until
-pairing lands; the engine is verified in isolated tests.
+framed binary protocol, mutually-authenticated TLS transport with
+Keystore device identity and pairing-code verification, trusted-device
+pinning, version-aware permissions, a chunked streaming transfer engine
+with consent-first negotiation, SHA-256 verification, safe receiving
+storage and real progress, a foreground service with progress/cancel
+notifications, and WorkManager maintenance cleanup. See PROGRESS.md and
+docs/security.md for exactly what is built and verified, and what is not
+yet (physical two-device verification).
 
 Nothing in the production UI is simulated: nearby devices come from the
 platform, file metadata comes from the Storage Access Framework, and history
@@ -34,7 +34,7 @@ comes from the local database.
   StateFlow/SharedFlow, structured concurrency
 - Room (transfer history, trusted devices), DataStore (settings)
 - Wi-Fi Direct (WifiP2pManager), TCP/TLS sockets, SHA-256 integrity,
-  Android Keystore identity (pairing milestone)
+  Android Keystore identity, fingerprint pinning, WorkManager maintenance
 - JUnit, MockK, Coroutines Test, Robolectric, Paparazzi screenshot tests,
   Android Lint
 
@@ -68,6 +68,8 @@ APIs; targetSdk/compileSdk 35.
   `ACCESS_FINE_LOCATION` (API 29–32) — required by Android for Wi-Fi Direct
   discovery results. Location is never tracked or stored.
 - `POST_NOTIFICATIONS` (API 33+) — transfer progress notifications.
+- `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_DATA_SYNC` — background
+  transfer continuation with progress/cancel notification.
 - No background location, no unrestricted storage access. Files are picked
   through the system document picker (Storage Access Framework).
 
@@ -75,7 +77,7 @@ APIs; targetSdk/compileSdk 35.
 
 - Physical Wi-Fi Direct behaviour must be verified on real devices; JVM and
   emulator results do not prove it.
-- Pairing/TLS and the background service are upcoming milestones (see
-  PROGRESS.md). Until pairing/TLS lands, a connected session is
-  explicitly unauthenticated and the production app carries no file
-  payload; the transfer engine runs only in isolated tests.
+- Interrupted transfers restart from the beginning; resumption is not
+  supported and partial data is discarded.
+- QR camera scanning is not implemented; pairing verification uses the
+  key-bound code shown on both devices (QR payload format is defined).

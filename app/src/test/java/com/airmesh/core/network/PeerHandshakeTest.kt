@@ -45,17 +45,17 @@ class PeerHandshakeTest {
     }
 
     @Test
-    fun `handshake negotiates protocol and reports pairing required`() = runBlocking {
+    fun `handshake negotiates protocol inside the secure session`() = runBlocking {
         val sessionId = UUID.randomUUID()
         val (client, server) = pair(sessionId)
         val serverResult = async { PeerHandshake.asServer(server, "Galaxy") }
         val clientResult = PeerHandshake.asClient(client, "Pixel")
 
         assertEquals("Galaxy", clientResult.displayName)
-        assertTrue(clientResult.pairingRequired)
+        assertEquals(false, clientResult.pairingRequired)
         val serverInfo = withTimeout(5_000) { serverResult.await() }
         assertEquals("Pixel", serverInfo.displayName)
-        assertTrue(serverInfo.pairingRequired)
+        assertEquals(false, serverInfo.pairingRequired)
         client.close()
         server.close()
     }

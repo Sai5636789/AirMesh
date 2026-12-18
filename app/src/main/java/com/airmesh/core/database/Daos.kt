@@ -42,6 +42,14 @@ interface TransferSessionDao {
     @Query("UPDATE transfer_sessions SET integrityStatus = :integrity WHERE transferId = :transferId")
     suspend fun updateIntegrity(transferId: String, integrity: IntegrityStatus)
 
+    @Query(
+        "UPDATE transfer_sessions SET state = 'FAILED', " +
+            "completedAtEpochMillis = :now, " +
+            "errorMessage = 'Interrupted before completion; restart the transfer.' " +
+            "WHERE state NOT IN ('COMPLETED','REJECTED','CANCELLED','FAILED')"
+    )
+    suspend fun failNonTerminal(now: Long): Int
+
     @Query("DELETE FROM transfer_sessions")
     suspend fun deleteAll()
 
@@ -89,6 +97,9 @@ interface TrustedDeviceDao {
 
     @Query("SELECT * FROM trusted_devices ORDER BY displayName")
     fun observeAll(): Flow<List<TrustedDeviceEntity>>
+
+    @Query("SELECT * FROM trusted_devices ORDER BY displayName")
+    suspend fun getAll(): List<TrustedDeviceEntity>
 
     @Query("SELECT * FROM trusted_devices WHERE fingerprint = :fingerprint")
     suspend fun byFingerprint(fingerprint: String): TrustedDeviceEntity?

@@ -16,7 +16,13 @@ import com.airmesh.core.transfer.FileTransferEngine
 import com.airmesh.core.transfer.Sha256
 import com.airmesh.core.transfer.StreamOutgoingPreparer
 import com.airmesh.data.network.PeerSessionManager
+import com.airmesh.core.model.TrustedDevice
+import com.airmesh.core.security.DeviceIdentityProvider
 import com.airmesh.domain.repositories.TransferHistoryRepository
+import com.airmesh.domain.repositories.TrustedDeviceRepository
+import com.airmesh.services.TransferServiceLauncher
+import javax.net.ssl.KeyManager
+import kotlinx.coroutines.flow.flowOf
 import java.io.File
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
@@ -92,6 +98,26 @@ class TransferCoordinatorTest {
             resultState: TransferState?, errorMessage: String?,
         ) = Unit
         override suspend fun clearHistory() { sessions.clear(); publish() }
+        override suspend fun failStaleActiveSessions() = Unit
+    }
+
+    private class FakeTrustedDevices : TrustedDeviceRepository {
+        override fun observeTrustedDevices(): Flow<List<TrustedDevice>> = flowOf(emptyList())
+        override suspend fun trustedDevices(): List<TrustedDevice> = emptyList()
+        override suspend fun findByFingerprint(fingerprint: String): TrustedDevice? = null
+        override suspend fun trust(device: TrustedDevice) = Unit
+        override suspend fun removeTrust(fingerprint: String) = Unit
+    }
+
+    private class FakeIdentity : DeviceIdentityProvider {
+        override fun fingerprint(): String = "0".repeat(64)
+        override fun publicKeyEncoded(): ByteArray = byteArrayOf(1, 2, 3)
+        override fun keyManagers(): Array<KeyManager> = emptyArray()
+    }
+
+    private object NoopLauncher : TransferServiceLauncher {
+        override fun onTransferActive() = Unit
+        override fun onTransferIdle() = Unit
     }
 
     private class UnusedTransport : PeerTransport {
@@ -115,11 +141,12 @@ class TransferCoordinatorTest {
             sourceFiles[file.fileName]?.inputStream()
         }
         val coordinator = TransferCoordinator(
-            sessions = PeerSessionManager(UnusedTransport(), dispatchers),
+            sessions = PeerSessionManager(UnusedTransport(), FakeTrustedDevices(), FakeIdentity(), dispatchers),
             history = history,
             preparer = preparer,
             store = DirectoryIncomingFileStore(receiveRoot),
             engine = FileTransferEngine(dispatchers = dispatchers),
+            serviceLauncher = NoopLauncher,
             dispatchers = dispatchers,
         )
         return Side(coordinator, history, receiveRoot)
@@ -153,11 +180,11 @@ class TransferCoordinatorTest {
         }
     }
 
-    private fun hello(name: String, pairingRequired: Boolean) = PeerHelloInfo(
+    private fun hello(name: String) = PeerHelloInfo(
         displayName = name,
         capabilities = listOf("protocol-1"),
         maxChunkSize = 256 * 1024,
-        pairingRequired = pairingRequired,
+        pairingRequired = false,
     )
 
     @Test
@@ -166,8 +193,8 @@ class TransferCoordinatorTest {
         val (connA, connB) = pipePair(sessionId)
         val a = side(emptyMap())
         val b = side(emptyMap())
-        a.coordinator.onSessionReady(connA, hello("Pixel", pairingRequired = true))
-        b.coordinator.onSessionReady(connB, hello("Galaxy", pairingRequired = true))
+        a.coordinator.onSessionReady(connA, hello("Pixel"), authenticated = false, peerFingerprint = "a".repeat(64))
+        b.coordinator.onSessionReady(connB, hello("Galaxy"), authenticated = false, peerFingerprint = "a".repeat(64))
         val routeB = route(connB, b.coordinator)
         val routeA = route(connA, a.coordinator)
 
@@ -211,8 +238,8 @@ class TransferCoordinatorTest {
         val source = File(sourceDir, "photo.bin").apply { writeBytes(data) }
         val a = side(mapOf("photo.bin" to source))
         val b = side(emptyMap())
-        a.coordinator.onSessionReady(connA, hello("Galaxy", pairingRequired = false))
-        b.coordinator.onSessionReady(connB, hello("Pixel", pairingRequired = false))
+        a.coordinator.onSessionReady(connA, hello("Galaxy"), authenticated = true, peerFingerprint = "a".repeat(64))
+        b.coordinator.onSessionReady(connB, hello("Pixel"), authenticated = true, peerFingerprint = "a".repeat(64))
         val routeB = route(connB, b.coordinator)
         val routeA = route(connA, a.coordinator)
 
@@ -266,8 +293,8 @@ class TransferCoordinatorTest {
         val source = File(sourceDir, "doc.bin").apply { writeBytes(ByteArray(5_000) { 3 }) }
         val a = side(mapOf("doc.bin" to source))
         val b = side(emptyMap())
-        a.coordinator.onSessionReady(connA, hello("Galaxy", pairingRequired = false))
-        b.coordinator.onSessionReady(connB, hello("Pixel", pairingRequired = false))
+        a.coordinator.onSessionReady(connA, hello("Galaxy"), authenticated = true, peerFingerprint = "a".repeat(64))
+        b.coordinator.onSessionReady(connB, hello("Pixel"), authenticated = true, peerFingerprint = "a".repeat(64))
         val routeB = route(connB, b.coordinator)
         val routeA = route(connA, a.coordinator)
 

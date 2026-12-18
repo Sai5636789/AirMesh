@@ -44,7 +44,7 @@ class DirectTcpPeerTransportTest {
                 val serverHandshake = async { PeerHandshake.asServer(serverConnection, "Galaxy") }
                 val clientInfo = PeerHandshake.asClient(client, "Pixel")
                 assertEquals("Galaxy", clientInfo.displayName)
-                assertTrue(clientInfo.pairingRequired)
+                assertEquals(false, clientInfo.pairingRequired)
                 assertEquals("Pixel", withTimeout(5_000) { serverHandshake.await() }.displayName)
 
                 client.send(ProtocolMessage.Ping(sessionId, 99L))

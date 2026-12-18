@@ -125,3 +125,22 @@ class UpdateSettingsUseCase @Inject constructor(
     suspend fun discovery(enabled: Boolean) = repository.setDiscoveryEnabled(enabled)
     suspend fun saveToDownloads(enabled: Boolean) = repository.setSaveToDownloads(enabled)
 }
+
+class ApprovePairingUseCase @Inject constructor(
+    private val repository: DiscoveryRepository,
+) {
+    operator fun invoke() = repository.approvePairing()
+}
+
+class RejectPairingUseCase @Inject constructor(
+    private val repository: DiscoveryRepository,
+) {
+    operator fun invoke() = repository.rejectPairing()
+}
+
+class ObserveDiscoveryStateUseCase @Inject constructor(
+    private val repository: DiscoveryRepository,
+) {
+    operator fun invoke(): StateFlow<com.airmesh.domain.repositories.DiscoveryUiState> =
+        repository.state
+}

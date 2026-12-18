@@ -9,6 +9,7 @@ import com.airmesh.core.network.SessionGeneration
 import com.airmesh.data.network.PeerSessionManager
 import com.airmesh.domain.repositories.DiscoveryRepository
 import com.airmesh.domain.repositories.DiscoveryUiState
+import com.airmesh.domain.repositories.PairingRequest
 import com.airmesh.domain.repositories.SettingsRepository
 import java.util.UUID
 import javax.inject.Inject
@@ -118,6 +119,8 @@ class WifiDirectDiscoveryRepository @Inject constructor(
                 peerDisplayName = null,
                 sessionId = null,
                 pairingRequired = false,
+                authenticated = false,
+                pairingRequest = null,
                 errorMessage = null,
             )
         }
@@ -143,6 +146,8 @@ class WifiDirectDiscoveryRepository @Inject constructor(
                 isGroupOwner = false,
                 groupOwnerAddress = null,
                 pairingRequired = false,
+                authenticated = false,
+                pairingRequest = null,
                 errorMessage = null,
             )
         }
@@ -209,17 +214,43 @@ class WifiDirectDiscoveryRepository @Inject constructor(
         transitionTo(state, errorMessage = detail)
     }
 
-    override fun onConnected(generation: Long, sessionId: UUID, peer: PeerHelloInfo) {
+    override fun onConnected(
+        generation: Long,
+        sessionId: UUID,
+        peer: PeerHelloInfo,
+        authenticated: Boolean,
+        pairingRequest: PairingRequest?,
+    ) {
         if (!isCurrent(generation)) return
         _state.update {
             it.copy(
                 sessionId = sessionId.toString(),
                 peerDisplayName = peer.displayName,
-                pairingRequired = peer.pairingRequired,
+                pairingRequired = !authenticated,
+                authenticated = authenticated,
+                pairingRequest = pairingRequest,
                 errorMessage = null,
             )
         }
         transitionTo(ConnectionState.CONNECTED, errorMessage = null)
+    }
+
+    override fun onAuthenticated(generation: Long) {
+        if (!isCurrent(generation)) return
+        _state.update {
+            it.copy(pairingRequired = false, authenticated = true, pairingRequest = null)
+        }
+    }
+
+    override fun approvePairing() {
+        if (_state.value.pairingRequest == null) return
+        sessions.approvePairing()
+    }
+
+    override fun rejectPairing() {
+        if (_state.value.pairingRequest == null) return
+        _state.update { it.copy(pairingRequest = null) }
+        sessions.rejectPairing()
     }
 
     override fun onDisconnected(generation: Long, reason: String?) {
@@ -237,6 +268,8 @@ class WifiDirectDiscoveryRepository @Inject constructor(
                 isGroupOwner = false,
                 groupOwnerAddress = null,
                 pairingRequired = false,
+                authenticated = false,
+                pairingRequest = null,
                 errorMessage = reason,
             )
         }
@@ -259,6 +292,8 @@ class WifiDirectDiscoveryRepository @Inject constructor(
                 sessionId = null,
                 peerDisplayName = null,
                 pairingRequired = false,
+                authenticated = false,
+                pairingRequest = null,
                 errorMessage = message,
             )
         }

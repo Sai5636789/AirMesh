@@ -69,6 +69,7 @@ dependencies {
     ksp(libs.room.compiler)
     implementation(libs.datastore.preferences)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.work.runtime.ktx)
 
     testImplementation(libs.junit)
     testImplementation(libs.mockk)
@@ -76,5 +77,8 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.androidx.test.core)
     testImplementation(libs.paparazzi)
+    testImplementation(libs.bouncycastle)
+    testImplementation(libs.bouncycastle.pkix)
+    testImplementation(libs.bouncycastle.util)
     debugImplementation(libs.androidx.compose.ui.tooling)
 }

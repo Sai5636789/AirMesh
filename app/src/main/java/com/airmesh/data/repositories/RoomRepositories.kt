@@ -117,6 +117,10 @@ class RoomTransferHistoryRepository @Inject constructor(
 
     override suspend fun clearHistory() = sessionDao.deleteAll()
 
+    override suspend fun failStaleActiveSessions() {
+        sessionDao.failNonTerminal(System.currentTimeMillis())
+    }
+
     override suspend fun updateProgress(transferId: String, bytesTransferred: Long, totalBytes: Long) =
         sessionDao.updateProgress(transferId, bytesTransferred, totalBytes)
 
@@ -165,6 +169,11 @@ class RoomTrustedDeviceRepository @Inject constructor(
                     lastConnectedAtEpochMillis = it.lastConnectedAtEpochMillis,
                 )
             }
+        }
+
+    override suspend fun trustedDevices(): List<TrustedDevice> =
+        dao.getAll().map {
+            TrustedDevice(it.fingerprint, it.displayName, it.pairedAtEpochMillis, it.lastConnectedAtEpochMillis)
         }
 
     override suspend fun findByFingerprint(fingerprint: String): TrustedDevice? =
