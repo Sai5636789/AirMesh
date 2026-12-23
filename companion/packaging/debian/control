@@ -1,0 +1,12 @@
+Package: airmesh-companion
+Version: 0.1.0
+Section: net
+Priority: optional
+Architecture: amd64
+Maintainer: Sai Narasimha Chowdary Yalamanchili
+Depends: libc6, libstdc++6
+Description: AirMesh desktop protocol/diagnostics companion
+ POSIX TCP/UDP companion for the AirMesh protocol v1: framed PING/PONG,
+ UDP discovery probe, diagnostics and mTLS certificate tooling.
+ It does not provide Wi-Fi Direct or file transfer; that stays in the
+ Android app.

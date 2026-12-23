@@ -1,0 +1,22 @@
+[Unit]
+Description=AirMesh desktop protocol/diagnostics companion
+After=network.target
+Documentation=file:///usr/share/doc/airmesh-companion/companion.md
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/airmesh/companion.conf
+ExecStart=/usr/bin/airmesh-companion serve --bind ${AIRMESH_BIND} --tcp-port ${AIRMESH_TCP_PORT} --udp-port ${AIRMESH_UDP_PORT} --name ${AIRMESH_NAME}
+Restart=on-failure
+RestartSec=2
+# Hardening: the companion needs no privileges, no home, no writes.
+DynamicUser=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
